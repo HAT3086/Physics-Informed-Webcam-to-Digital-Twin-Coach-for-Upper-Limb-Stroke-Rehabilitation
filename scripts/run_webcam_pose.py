@@ -115,6 +115,7 @@ def main() -> int:
     t_start = time.perf_counter()
     prev_frame_t = t_start
     fps_ema = 0.0
+    window_name = "Rehab Coach - Week 1 3D Pose"
 
     try:
         with MediaPipePoseEstimator(cfg.pose, cfg.filter) as estimator:
@@ -173,9 +174,12 @@ def main() -> int:
                         is_calibrated=calibrator.is_calibrated,
                         is_recording=recording_enabled,
                     )
-                    cv2.imshow("Rehab Coach - Week 1 3D Pose", hud)
+                    cv2.imshow(window_name, hud)
                     key = cv2.waitKey(1) & 0xFF
-                    if key in (ord("q"), ord("Q"), 27):
+                    if (
+                        key in (ord("q"), ord("Q"), 27)
+                        or cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1
+                    ):
                         break
                     if key in (ord("c"), ord("C")):
                         calibrator.start(timestamp_sec)
@@ -187,6 +191,8 @@ def main() -> int:
                             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
                             record_path = Path("outputs") / f"session_{stamp}.npz"
                         print(f"Recording {'ON' if recording_enabled else 'OFF'}")
+    except KeyboardInterrupt:
+        pass
     finally:
         cap.release()
         if not args.no_display:
