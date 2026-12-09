@@ -60,3 +60,10 @@ Hotkeys in the live window:
 ```powershell
 uv run pytest -v
 ```
+
+---
+
+## Roadmap
+
+Track current progress, weekly deliverables, and experiment ablations in [ROADMAP.md](ROADMAP.md).
+
