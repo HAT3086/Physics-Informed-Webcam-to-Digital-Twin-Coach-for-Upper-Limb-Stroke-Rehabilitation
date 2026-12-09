@@ -1,0 +1,29 @@
+camera:
+  device_id: 0
+  width: 1280
+  height: 720
+  fps: 30
+  flip_horizontal: true
+
+pose:
+  model_variant: "full"
+  model_path: "models/pose_landmarker_full.task"
+  min_pose_detection_confidence: 0.5
+  min_pose_presence_confidence: 0.5
+  min_tracking_confidence: 0.5
+  min_joint_visibility: 0.5
+
+filter:
+  min_cutoff: 1.2
+  beta: 0.05
+  d_cutoff: 1.0
+
+calibration:
+  duration_sec: 2.0
+  min_frames: 20
+
+thresholds:
+  trunk_forward_lean_deg: 15.0
+  trunk_lateral_lean_deg: 12.0
+  trunk_rotation_deg: 15.0
+  shoulder_elevation_cm: 3.0

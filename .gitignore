@@ -1,0 +1,24 @@
+# Virtual environments & Python artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Downloaded models, datasets, and recordings
+models/*.task
+models/*.onnx
+models/*.pth
+data/
+outputs/
+*.npz
+*.mp4
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

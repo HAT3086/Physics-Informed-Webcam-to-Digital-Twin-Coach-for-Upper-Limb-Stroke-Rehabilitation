@@ -1,0 +1,259 @@
+"""Canonical 3D upper-body landmark extraction and kinematic metrics."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from rehab_coach.vision.calibration import CalibrationBaseline
+
+UPPER_BODY_INDICES: dict[str, int] = {
+    "nose": 0,
+    "left_shoulder": 11,
+    "right_shoulder": 12,
+    "left_elbow": 13,
+    "right_elbow": 14,
+    "left_wrist": 15,
+    "right_wrist": 16,
+    "left_hip": 23,
+    "right_hip": 24,
+}
+
+UPPER_BODY_NAMES: tuple[str, ...] = tuple(UPPER_BODY_INDICES.keys())
+_MEDIAPIPE_IDS: tuple[int, ...] = tuple(UPPER_BODY_INDICES.values())
+_NAME_TO_ROW: dict[str, int] = {name: i for i, name in enumerate(UPPER_BODY_NAMES)}
+
+IDX_NOSE = _NAME_TO_ROW["nose"]
+IDX_LEFT_SHOULDER = _NAME_TO_ROW["left_shoulder"]
+IDX_RIGHT_SHOULDER = _NAME_TO_ROW["right_shoulder"]
+IDX_LEFT_ELBOW = _NAME_TO_ROW["left_elbow"]
+IDX_RIGHT_ELBOW = _NAME_TO_ROW["right_elbow"]
+IDX_LEFT_WRIST = _NAME_TO_ROW["left_wrist"]
+IDX_RIGHT_WRIST = _NAME_TO_ROW["right_wrist"]
+IDX_LEFT_HIP = _NAME_TO_ROW["left_hip"]
+IDX_RIGHT_HIP = _NAME_TO_ROW["right_hip"]
+
+# Core joints required for reliable upper-limb + trunk biomechanics (excludes nose).
+_CORE_RELIABILITY_ROWS: tuple[int, ...] = (
+    IDX_LEFT_SHOULDER,
+    IDX_RIGHT_SHOULDER,
+    IDX_LEFT_ELBOW,
+    IDX_RIGHT_ELBOW,
+    IDX_LEFT_WRIST,
+    IDX_RIGHT_WRIST,
+    IDX_LEFT_HIP,
+    IDX_RIGHT_HIP,
+)
+
+UPPER_BODY_EDGES: tuple[tuple[int, int], ...] = (
+    (IDX_LEFT_SHOULDER, IDX_RIGHT_SHOULDER),
+    (IDX_LEFT_SHOULDER, IDX_LEFT_ELBOW),
+    (IDX_LEFT_ELBOW, IDX_LEFT_WRIST),
+    (IDX_RIGHT_SHOULDER, IDX_RIGHT_ELBOW),
+    (IDX_RIGHT_ELBOW, IDX_RIGHT_WRIST),
+    (IDX_LEFT_SHOULDER, IDX_LEFT_HIP),
+    (IDX_RIGHT_SHOULDER, IDX_RIGHT_HIP),
+    (IDX_LEFT_HIP, IDX_RIGHT_HIP),
+)
+
+
+@dataclass(slots=True)
+class UpperBodyPoseFrame:
+    """Single frame of canonical upper-body 3D landmarks and 2D projections."""
+
+    timestamp_sec: float
+    world_xyz: np.ndarray  # shape (9, 3), right-handed MuJoCo Z-up meters, pelvis-centered
+    image_xy: np.ndarray   # shape (9, 2), normalized [0, 1]
+    visibility: np.ndarray  # shape (9,), [0, 1]
+    is_reliable: bool
+
+
+@dataclass(slots=True)
+class BiomechanicalMetrics:
+    """Upper-body posture and compensatory movement metrics."""
+
+    trunk_forward_lean_deg: float
+    trunk_lateral_lean_deg: float
+    trunk_rotation_deg: float
+    left_shoulder_elevation_cm: float
+    right_shoulder_elevation_cm: float
+    left_elbow_flexion_deg: float
+    right_elbow_flexion_deg: float
+    left_shoulder_elevation_angle_deg: float
+    right_shoulder_elevation_angle_deg: float
+
+
+@dataclass(slots=True)
+class RawPostureGeometry:
+    """Uncalibrated trunk/shoulder geometry shared by metrics and calibration."""
+
+    trunk_forward_deg: float
+    trunk_lateral_deg: float
+    shoulder_yaw_deg: float
+    left_shoulder_proj_m: float
+    right_shoulder_proj_m: float
+    torso_length_m: float
+    left_upper_arm_m: float
+    right_upper_arm_m: float
+    left_forearm_m: float
+    right_forearm_m: float
+    shoulder_width_m: float
+    u_trunk: np.ndarray
+
+
+def mp_world_to_canonical(world_mp: np.ndarray) -> np.ndarray:
+    """Transform MediaPipe world coordinates into canonical right-handed Z-up frame.
+
+    MediaPipe world frame: +x right, +y down, +z away from camera (Wait: +z points
+    into camera/away? MediaPipe uses -z toward camera, +y down, +x right).
+    Canonical MuJoCo Z-up frame:
+      X = -z_mp (anterior / toward camera)
+      Y = +x_mp (anatomical left / image right)
+      Z = -y_mp (superior / up)
+    This is an orthogonal proper rotation (det = +1).
+    """
+    arr = np.asarray(world_mp, dtype=np.float64)
+    if arr.shape[-1] != 3:
+        raise ValueError(f"Expected last dimension 3, got shape {arr.shape}")
+
+    canonical = np.empty_like(arr)
+    canonical[..., 0] = -arr[..., 2]
+    canonical[..., 1] = arr[..., 0]
+    canonical[..., 2] = -arr[..., 1]
+    return canonical
+
+
+def extract_upper_body_arrays(
+    detection_result: Any,
+    min_visibility: float = 0.5,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool] | None:
+    """Extract pelvis-centered canonical 3D pose, 2D image coords, visibility, and reliability."""
+    world_lists = getattr(detection_result, "pose_world_landmarks", None)
+    image_lists = getattr(detection_result, "pose_landmarks", None)
+    if not world_lists or not image_lists:
+        return None
+
+    world_lms = world_lists[0]
+    image_lms = image_lists[0]
+
+    raw_world = np.array(
+        [[world_lms[idx].x, world_lms[idx].y, world_lms[idx].z] for idx in _MEDIAPIPE_IDS],
+        dtype=np.float64,
+    )
+    image_xy = np.array(
+        [[image_lms[idx].x, image_lms[idx].y] for idx in _MEDIAPIPE_IDS],
+        dtype=np.float64,
+    )
+    visibility = np.array(
+        [
+            float(getattr(image_lms[idx], "visibility", getattr(world_lms[idx], "visibility", 1.0)) or 0.0)
+            for idx in _MEDIAPIPE_IDS
+        ],
+        dtype=np.float64,
+    )
+
+    world_xyz = mp_world_to_canonical(raw_world)
+    pelvis_mid = 0.5 * (world_xyz[IDX_LEFT_HIP] + world_xyz[IDX_RIGHT_HIP])
+    world_xyz = world_xyz - pelvis_mid
+
+    is_reliable = bool(np.all(visibility[list(_CORE_RELIABILITY_ROWS)] >= min_visibility))
+    return world_xyz, image_xy, visibility, is_reliable
+
+
+def _wrap_angle_deg(angle_deg: float) -> float:
+    return float(((angle_deg + 180.0) % 360.0) - 180.0)
+
+
+def _vector_angle_deg(v1: np.ndarray, v2: np.ndarray) -> float:
+    n1 = float(np.linalg.norm(v1))
+    n2 = float(np.linalg.norm(v2))
+    if n1 < 1e-8 or n2 < 1e-8:
+        return 0.0
+    cos_theta = float(np.clip(np.dot(v1, v2) / (n1 * n2), -1.0, 1.0))
+    return float(np.degrees(np.arccos(cos_theta)))
+
+
+def extract_raw_posture_geometry(world_xyz: np.ndarray) -> RawPostureGeometry:
+    """Compute raw trunk angles, spine projections, and limb segment lengths."""
+    pts = np.asarray(world_xyz, dtype=np.float64)
+    l_sh = pts[IDX_LEFT_SHOULDER]
+    r_sh = pts[IDX_RIGHT_SHOULDER]
+    l_el = pts[IDX_LEFT_ELBOW]
+    r_el = pts[IDX_RIGHT_ELBOW]
+    l_wr = pts[IDX_LEFT_WRIST]
+    r_wr = pts[IDX_RIGHT_WRIST]
+    l_hip = pts[IDX_LEFT_HIP]
+    r_hip = pts[IDX_RIGHT_HIP]
+
+    pelvis_mid = 0.5 * (l_hip + r_hip)
+    shoulder_mid = 0.5 * (l_sh + r_sh)
+    trunk_vec = shoulder_mid - pelvis_mid
+    torso_length_m = float(np.linalg.norm(trunk_vec))
+    u_trunk = trunk_vec / max(torso_length_m, 1e-6)
+
+    trunk_forward_deg = float(np.degrees(np.arctan2(trunk_vec[0], trunk_vec[2])))
+    trunk_lateral_deg = float(np.degrees(np.arctan2(trunk_vec[1], trunk_vec[2])))
+
+    shoulder_axis = l_sh - r_sh
+    shoulder_yaw_deg = float(np.degrees(np.arctan2(shoulder_axis[0], shoulder_axis[1])))
+
+    left_shoulder_proj_m = float(np.dot(l_sh - pelvis_mid, u_trunk))
+    right_shoulder_proj_m = float(np.dot(r_sh - pelvis_mid, u_trunk))
+
+    return RawPostureGeometry(
+        trunk_forward_deg=trunk_forward_deg,
+        trunk_lateral_deg=trunk_lateral_deg,
+        shoulder_yaw_deg=shoulder_yaw_deg,
+        left_shoulder_proj_m=left_shoulder_proj_m,
+        right_shoulder_proj_m=right_shoulder_proj_m,
+        torso_length_m=torso_length_m,
+        left_upper_arm_m=float(np.linalg.norm(l_el - l_sh)),
+        right_upper_arm_m=float(np.linalg.norm(r_el - r_sh)),
+        left_forearm_m=float(np.linalg.norm(l_wr - l_el)),
+        right_forearm_m=float(np.linalg.norm(r_wr - r_el)),
+        shoulder_width_m=float(np.linalg.norm(shoulder_axis)),
+        u_trunk=u_trunk,
+    )
+
+
+def compute_biomechanical_metrics(
+    world_xyz: np.ndarray,
+    baseline: CalibrationBaseline | None = None,
+) -> BiomechanicalMetrics:
+    """Compute clinically interpretable upper-body compensation & joint angles."""
+    pts = np.asarray(world_xyz, dtype=np.float64)
+    geom = extract_raw_posture_geometry(pts)
+
+    if baseline is not None:
+        forward_lean_deg = _wrap_angle_deg(geom.trunk_forward_deg - baseline.neutral_trunk_forward_deg)
+        lateral_lean_deg = _wrap_angle_deg(geom.trunk_lateral_deg - baseline.neutral_trunk_lateral_deg)
+        trunk_rotation_deg = _wrap_angle_deg(geom.shoulder_yaw_deg - baseline.neutral_shoulder_yaw_deg)
+        left_hike_cm = (geom.left_shoulder_proj_m - baseline.neutral_left_shoulder_proj_m) * 100.0
+        right_hike_cm = (geom.right_shoulder_proj_m - baseline.neutral_right_shoulder_proj_m) * 100.0
+    else:
+        forward_lean_deg = geom.trunk_forward_deg
+        lateral_lean_deg = geom.trunk_lateral_deg
+        trunk_rotation_deg = geom.shoulder_yaw_deg
+        left_hike_cm = 0.0
+        right_hike_cm = 0.0
+
+    l_upper = pts[IDX_LEFT_ELBOW] - pts[IDX_LEFT_SHOULDER]
+    l_fore = pts[IDX_LEFT_WRIST] - pts[IDX_LEFT_ELBOW]
+    r_upper = pts[IDX_RIGHT_ELBOW] - pts[IDX_RIGHT_SHOULDER]
+    r_fore = pts[IDX_RIGHT_WRIST] - pts[IDX_RIGHT_ELBOW]
+
+    downward_trunk = -geom.u_trunk
+    return BiomechanicalMetrics(
+        trunk_forward_lean_deg=forward_lean_deg,
+        trunk_lateral_lean_deg=lateral_lean_deg,
+        trunk_rotation_deg=trunk_rotation_deg,
+        left_shoulder_elevation_cm=left_hike_cm,
+        right_shoulder_elevation_cm=right_hike_cm,
+        left_elbow_flexion_deg=_vector_angle_deg(l_upper, l_fore),
+        right_elbow_flexion_deg=_vector_angle_deg(r_upper, r_fore),
+        left_shoulder_elevation_angle_deg=_vector_angle_deg(l_upper, downward_trunk),
+        right_shoulder_elevation_angle_deg=_vector_angle_deg(r_upper, downward_trunk),
+    )
