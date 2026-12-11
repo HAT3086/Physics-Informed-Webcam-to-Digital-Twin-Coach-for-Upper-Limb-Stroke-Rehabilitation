@@ -59,6 +59,13 @@ def _smooth_pulse(t: float, t0: float, t1: float) -> float:
     return float(np.sin(np.pi * phase) ** 2)
 
 
+def _configure_viewer_camera(viewer: mujoco.viewer.Handle) -> None:
+    viewer.cam.lookat[:] = [0.0, 0.0, 0.26]
+    viewer.cam.distance = 1.45
+    viewer.cam.elevation = -12.0
+    viewer.cam.azimuth = 160.0
+
+
 def _generate_synthetic_sequence(
     fps: int = 30,
 ) -> tuple[np.ndarray, np.ndarray, list[str]]:
@@ -118,6 +125,8 @@ def _run_synthetic(twin: BiomechanicalTwin, max_frames: int | None, no_display: 
     phase_peaks: dict[str, dict[str, float]] = {}
 
     viewer = None if no_display else mujoco.viewer.launch_passive(twin.model, twin.data)
+    if viewer is not None:
+        _configure_viewer_camera(viewer)
     try:
         t_wall0 = time.perf_counter()
         for idx, (t_sim, pts, phase) in enumerate(zip(timestamps, landmarks, phases)):
@@ -216,6 +225,8 @@ def _run_replay(
     max_overload = 0.0
 
     viewer = None if no_display else mujoco.viewer.launch_passive(twin.model, twin.data)
+    if viewer is not None:
+        _configure_viewer_camera(viewer)
     try:
         t0_sim = float(timestamps[0]) if len(timestamps) > 0 else 0.0
         t0_wall = time.perf_counter()
@@ -282,9 +293,12 @@ def _run_webcam(
     )
     window_name = "Rehab Coach - Week 2 Webcam + MuJoCo Twin"
     viewer = None if no_display else mujoco.viewer.launch_passive(twin.model, twin.data)
+    if viewer is not None:
+        _configure_viewer_camera(viewer)
 
     pose_ms_list: list[float] = []
     twin_ms_list: list[float] = []
+    last_id_res = None
     frame_count = 0
     t_start = time.perf_counter()
     prev_t = t_start
@@ -301,8 +315,6 @@ def _run_webcam(
                 ok, frame_bgr = cap.read()
                 if not ok:
                     break
-                if cfg.camera.flip_horizontal:
-                    frame_bgr = cv2.flip(frame_bgr, 1)
 
                 now = time.perf_counter()
                 dt_loop = max(now - prev_t, 1e-6)
@@ -322,10 +334,11 @@ def _run_webcam(
                     calibrator.update(pose_frame)
                     if not was_calibrated and calibrator.is_calibrated and calibrator.baseline is not None:
                         if viewer is not None:
-                            viewer.close()
-                        twin.rebuild_for_baseline(calibrator.baseline)
-                        if not no_display:
-                            viewer = mujoco.viewer.launch_passive(twin.model, twin.data)
+                            with viewer.lock():
+                                twin.rebuild_for_baseline(calibrator.baseline)
+                            viewer.sync()
+                        else:
+                            twin.rebuild_for_baseline(calibrator.baseline)
 
                     metrics = compute_biomechanical_metrics(
                         pose_frame.world_xyz,
@@ -335,14 +348,14 @@ def _run_webcam(
                     t1 = time.perf_counter()
                     if viewer is not None:
                         with viewer.lock():
-                            twin.step(
+                            _, last_id_res = twin.step(
                                 pose_frame.world_xyz,
                                 pose_frame.timestamp_sec,
                                 visibility=pose_frame.visibility,
                             )
                         viewer.sync()
                     else:
-                        twin.step(
+                        _, last_id_res = twin.step(
                             pose_frame.world_xyz,
                             pose_frame.timestamp_sec,
                             visibility=pose_frame.visibility,
@@ -361,6 +374,13 @@ def _run_webcam(
                         calibration_progress=calibrator.progress(ts),
                         is_calibrated=calibrator.is_calibrated,
                         is_recording=False,
+                        mirror=cfg.camera.flip_horizontal,
+                        twin_overloads=(
+                            last_id_res.overload_by_region
+                            if pose_frame is not None and last_id_res is not None
+                            else None
+                        ),
+                        show_record_hint=False,
                     )
                     cv2.imshow(window_name, hud)
                     key = cv2.waitKey(1) & 0xFF
@@ -372,7 +392,14 @@ def _run_webcam(
                     if key in (ord("c"), ord("C")):
                         calibrator.start(ts)
                         estimator.reset_filters()
-                        twin.reset()
+                        twin.clear_alignment()
+                        if viewer is not None:
+                            with viewer.lock():
+                                twin.reset()
+                            viewer.sync()
+                        else:
+                            twin.reset()
+                        last_id_res = None
                         print("Recalibrating neutral posture...")
     except KeyboardInterrupt:
         pass

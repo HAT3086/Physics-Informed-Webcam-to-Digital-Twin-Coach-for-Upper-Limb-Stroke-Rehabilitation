@@ -31,7 +31,7 @@ class PoseConfig:
 @dataclass(slots=True)
 class FilterConfig:
     min_cutoff: float = 1.2
-    beta: float = 0.05
+    beta: float = 0.8
     d_cutoff: float = 1.0
 
 
@@ -64,11 +64,13 @@ class TwinConfig:
     ik_step_size: float = 0.7
     ik_posture_weight: float = 0.02
     ik_shoulder_rot_weight: float = 0.08
-    qpos_min_cutoff: float = 2.5
-    qpos_beta: float = 0.5
+    ik_temporal_weight: float = 0.015
+    qpos_min_cutoff: float = 3.5
+    qpos_beta: float = 0.8
     qvel_min_cutoff: float = 3.0
     qvel_beta: float = 0.2
     max_qacc_rad_s2: float = 25.0
+    overload_color_ema: float = 0.25
     torque_ref_nm: TorqueRefConfig = field(default_factory=TorqueRefConfig)
 
 

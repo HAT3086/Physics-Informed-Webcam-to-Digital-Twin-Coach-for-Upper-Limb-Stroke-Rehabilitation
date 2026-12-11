@@ -5,6 +5,7 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 
+from rehab_coach.config import ThresholdConfig
 from rehab_coach.twin.dynamics import (
     OnlineInverseDynamicsEstimator,
     compute_batch_inverse_dynamics,
@@ -16,7 +17,14 @@ from rehab_coach.twin.model import (
     load_upper_body_model,
 )
 from rehab_coach.twin.twin import BiomechanicalTwin, overload_to_rgba
-from rehab_coach.vision.landmarks import IDX_LEFT_HIP, IDX_NOSE, IDX_RIGHT_HIP
+from rehab_coach.vision.landmarks import (
+    IDX_LEFT_HIP,
+    IDX_NOSE,
+    IDX_RIGHT_HIP,
+    BiomechanicalMetrics,
+    UpperBodyPoseFrame,
+)
+from rehab_coach.vision.visualizer import draw_pose_hud
 
 _JNT = {name: i for i, name in enumerate(JOINT_NAMES)}
 
@@ -126,3 +134,56 @@ def test_online_batch_and_twin_step_outputs() -> None:
     assert c_low[1] > c_low[0]
     assert c_mid[0] > 0.8 and c_mid[1] > 0.5
     assert c_high[0] > c_high[1]
+
+
+def test_dropout_gap_resets_velocity_without_spike() -> None:
+    model, _ = load_upper_body_model()
+    est = OnlineInverseDynamicsEstimator(model, max_dt_sec=0.5)
+
+    q0 = np.zeros(model.nq, dtype=np.float64)
+    q1 = np.zeros(model.nq, dtype=np.float64)
+    q1[_JNT["right_shoulder_abduction"]] = np.radians(50.0)
+
+    est.update(q0, 0.0)
+    est.update(q0, 0.033)
+    # Tracking gap > max_dt_sec (1.2s) with sudden pose jump -> zero velocity/acc spike
+    res_reenter = est.update(q1, 1.25)
+    assert np.allclose(res_reenter.qvel, 0.0, atol=1e-12)
+    assert np.allclose(res_reenter.qacc, 0.0, atol=1e-12)
+
+
+def test_draw_pose_hud_mirror_and_twin_overloads() -> None:
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    pose_frame = UpperBodyPoseFrame(
+        timestamp_sec=0.5,
+        world_xyz=np.zeros((9, 3), dtype=np.float64),
+        image_xy=np.full((9, 2), 0.5, dtype=np.float64),
+        visibility=np.ones(9, dtype=np.float64),
+        is_reliable=True,
+    )
+    metrics = BiomechanicalMetrics(
+        trunk_forward_lean_deg=5.0,
+        trunk_lateral_lean_deg=-2.0,
+        trunk_rotation_deg=3.0,
+        left_shoulder_elevation_cm=0.5,
+        right_shoulder_elevation_cm=1.2,
+        left_elbow_flexion_deg=20.0,
+        right_elbow_flexion_deg=35.0,
+        left_shoulder_elevation_angle_deg=15.0,
+        right_shoulder_elevation_angle_deg=45.0,
+    )
+    out = draw_pose_hud(
+        frame_bgr=frame,
+        pose_frame=pose_frame,
+        metrics=metrics,
+        thresholds=ThresholdConfig(),
+        fps=30.0,
+        latency_ms=15.0,
+        calibration_progress=1.0,
+        is_calibrated=True,
+        mirror=True,
+        twin_overloads={"lumbar": 0.4, "left_shoulder": 0.2, "right_shoulder": 0.7},
+        show_record_hint=False,
+    )
+    assert out.shape == frame.shape
+    assert out.dtype == np.uint8

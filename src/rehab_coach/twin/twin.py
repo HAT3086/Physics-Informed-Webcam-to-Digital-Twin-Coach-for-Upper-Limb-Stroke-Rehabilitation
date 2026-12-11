@@ -16,6 +16,7 @@ from rehab_coach.twin.ik import DifferentialIKSolver, IKResult
 from rehab_coach.twin.model import (
     LOAD_INDICATOR_GEOMS,
     Anthropometry,
+    apply_anthropometry_inplace,
     load_upper_body_model,
 )
 
@@ -37,6 +38,27 @@ def overload_to_rgba(overload: float) -> np.ndarray:
     return ((1.0 - t) * _RGBA_AMBER + t * _RGBA_RED).astype(np.float32)
 
 
+def compute_baseline_alignment_rotation(baseline: CalibrationBaseline) -> np.ndarray:
+    """Compute SO(3) rotation aligning user's resting posture to vertical canonical Z-up."""
+    fwd = float(np.clip(baseline.neutral_trunk_forward_deg, -60.0, 60.0))
+    lat = float(np.clip(baseline.neutral_trunk_lateral_deg, -60.0, 60.0))
+    yaw = float(baseline.neutral_shoulder_yaw_deg)
+
+    vz = np.array([np.tan(np.radians(fwd)), np.tan(np.radians(lat)), 1.0], dtype=np.float64)
+    ez = vz / max(float(np.linalg.norm(vz)), 1e-8)
+
+    s = np.array([np.sin(np.radians(yaw)), np.cos(np.radians(yaw)), 0.0], dtype=np.float64)
+    vy = s - float(np.dot(s, ez)) * ez
+    ny = float(np.linalg.norm(vy))
+    if ny < 1e-6:
+        vy = np.array([0.0, 1.0, 0.0], dtype=np.float64) - ez[1] * ez
+        ny = float(np.linalg.norm(vy))
+    ey = vy / max(ny, 1e-8)
+    ex = np.cross(ey, ez)
+    ex /= max(float(np.linalg.norm(ex)), 1e-8)
+    return np.vstack([ex, ey, ez])
+
+
 class BiomechanicalTwin:
     """Couples Differential IK, MuJoCo inverse dynamics, and joint-load visualization."""
 
@@ -46,6 +68,8 @@ class BiomechanicalTwin:
         anthro: Anthropometry | None = None,
     ) -> None:
         self.cfg = cfg or TwinConfig()
+        self._align_rot = np.eye(3, dtype=np.float64)
+        self._overload_ema: dict[str, float] = {r: 0.0 for r in LOAD_INDICATOR_GEOMS}
         self._init_components(anthro or Anthropometry(body_mass_kg=self.cfg.body_mass_kg))
 
     def _init_components(self, anthro: Anthropometry) -> None:
@@ -58,6 +82,7 @@ class BiomechanicalTwin:
             step_size=self.cfg.ik_step_size,
             posture_weight=self.cfg.ik_posture_weight,
             shoulder_rot_weight=self.cfg.ik_shoulder_rot_weight,
+            temporal_weight=self.cfg.ik_temporal_weight,
         )
         self.id_estimator = OnlineInverseDynamicsEstimator(
             self.model,
@@ -74,11 +99,19 @@ class BiomechanicalTwin:
         }
 
     def rebuild_for_baseline(self, baseline: CalibrationBaseline) -> None:
-        """Recompile the MuJoCo twin using calibrated user segment lengths."""
-        anthro = Anthropometry.from_calibration_baseline(
+        """Update twin anthropometry in-place and set SO(3) resting alignment."""
+        self.anthro = Anthropometry.from_calibration_baseline(
             baseline, body_mass_kg=self.cfg.body_mass_kg
         )
-        self._init_components(anthro)
+        apply_anthropometry_inplace(self.model, self.data, self.anthro)
+        mujoco.mj_forward(self.model, self.ik_solver._data)
+        mujoco.mj_forward(self.model, self.id_estimator._data)
+        self._align_rot = compute_baseline_alignment_rotation(baseline)
+        self.reset()
+
+    def clear_alignment(self) -> None:
+        """Reset baseline posture alignment rotation to identity."""
+        self._align_rot = np.eye(3, dtype=np.float64)
 
     def reset(self) -> None:
         """Reset solver/filter state and return the twin to neutral pose."""
@@ -87,7 +120,8 @@ class BiomechanicalTwin:
         self.data.qpos[:] = 0.0
         mujoco.mj_forward(self.model, self.data)
         neutral_rgba = overload_to_rgba(0.0)
-        for gid in self._load_geom_ids.values():
+        for region, gid in self._load_geom_ids.items():
+            self._overload_ema[region] = 0.0
             if gid >= 0:
                 self.model.geom_rgba[gid] = neutral_rgba
 
@@ -98,13 +132,18 @@ class BiomechanicalTwin:
         visibility: np.ndarray | None = None,
     ) -> tuple[IKResult, InverseDynamicsResult]:
         """Retarget canonical 3D landmarks, estimate joint loads, and color indicator geoms."""
-        ik_res = self.ik_solver.solve(world_xyz, visibility=visibility)
+        aligned_xyz = np.asarray(world_xyz, dtype=np.float64) @ self._align_rot.T
+        ik_res = self.ik_solver.solve(aligned_xyz, visibility=visibility)
         id_res = self.id_estimator.update(ik_res.qpos, timestamp_sec)
 
         self.data.qpos[:] = id_res.qpos
         mujoco.mj_forward(self.model, self.data)
+        alpha = float(np.clip(self.cfg.overload_color_ema, 0.05, 1.0))
         for region, gid in self._load_geom_ids.items():
             if gid >= 0 and region in id_res.overload_by_region:
-                self.model.geom_rgba[gid] = overload_to_rgba(id_res.overload_by_region[region])
+                raw_load = id_res.overload_by_region[region]
+                ema_load = (1.0 - alpha) * self._overload_ema.get(region, 0.0) + alpha * raw_load
+                self._overload_ema[region] = ema_load
+                self.model.geom_rgba[gid] = overload_to_rgba(ema_load)
 
         return ik_res, id_res

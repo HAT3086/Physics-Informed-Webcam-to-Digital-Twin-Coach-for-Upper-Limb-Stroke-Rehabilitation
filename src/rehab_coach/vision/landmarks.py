@@ -107,8 +107,7 @@ class RawPostureGeometry:
 def mp_world_to_canonical(world_mp: np.ndarray) -> np.ndarray:
     """Transform MediaPipe world coordinates into canonical right-handed Z-up frame.
 
-    MediaPipe world frame: +x right, +y down, +z away from camera (Wait: +z points
-    into camera/away? MediaPipe uses -z toward camera, +y down, +x right).
+    MediaPipe world frame: +x image right, +y down, -z toward camera.
     Canonical MuJoCo Z-up frame:
       X = -z_mp (anterior / toward camera)
       Y = +x_mp (anatomical left / image right)

@@ -99,16 +99,18 @@ class OnlineInverseDynamicsEstimator:
     def __init__(
         self,
         model: mujoco.MjModel,
-        qpos_min_cutoff: float = 2.5,
-        qpos_beta: float = 0.5,
+        qpos_min_cutoff: float = 3.5,
+        qpos_beta: float = 0.8,
         qvel_min_cutoff: float = 3.0,
         qvel_beta: float = 0.2,
         max_qacc_rad_s2: float = 25.0,
+        max_dt_sec: float = 0.5,
         torque_ref: TorqueRefConfig | None = None,
     ) -> None:
         self.model = model
         self._data = mujoco.MjData(model)
         self.max_qacc_rad_s2 = float(max_qacc_rad_s2)
+        self.max_dt_sec = float(max_dt_sec)
         self.torque_ref = torque_ref or TorqueRefConfig()
 
         self._qpos_filter = OneEuroFilter(min_cutoff=qpos_min_cutoff, beta=qpos_beta, d_cutoff=1.0)
@@ -138,13 +140,21 @@ class OnlineInverseDynamicsEstimator:
     def update(self, qpos: np.ndarray, timestamp_sec: float) -> InverseDynamicsResult:
         """Smooth joint trajectory causally and evaluate ``mujoco.mj_inverse``."""
         t = float(timestamp_sec)
-        q_smooth = self._qpos_filter.filter(np.asarray(qpos, dtype=np.float64), t)
+        q_arr = np.asarray(qpos, dtype=np.float64)
 
-        if self._prev_t is None or self._prev_qpos is None or self._prev_qvel is None:
+        if (
+            self._prev_t is None
+            or self._prev_qpos is None
+            or self._prev_qvel is None
+            or (t - self._prev_t) > self.max_dt_sec
+        ):
+            self.reset()
+            q_smooth = self._qpos_filter.filter(q_arr, t)
             qvel_smooth = np.zeros(self.model.nv, dtype=np.float64)
             qacc = np.zeros(self.model.nv, dtype=np.float64)
             self._qvel_filter.filter(qvel_smooth, t)
         else:
+            q_smooth = self._qpos_filter.filter(q_arr, t)
             dt = t - self._prev_t
             if dt <= 1e-6:
                 qvel_smooth = self._prev_qvel.copy()

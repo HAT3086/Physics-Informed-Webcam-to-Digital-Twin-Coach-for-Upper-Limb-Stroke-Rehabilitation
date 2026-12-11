@@ -13,10 +13,15 @@ from rehab_coach.twin.model import (
     TRACKED_LANDMARK_INDICES,
     TRACKED_SITE_NAMES,
     Anthropometry,
+    apply_anthropometry_inplace,
     build_upper_body_mjcf,
     load_upper_body_model,
 )
-from rehab_coach.twin.twin import BiomechanicalTwin, overload_to_rgba
+from rehab_coach.twin.twin import (
+    BiomechanicalTwin,
+    compute_baseline_alignment_rotation,
+    overload_to_rgba,
+)
 
 __all__ = [
     "Anthropometry",
@@ -29,7 +34,9 @@ __all__ = [
     "OnlineInverseDynamicsEstimator",
     "TRACKED_LANDMARK_INDICES",
     "TRACKED_SITE_NAMES",
+    "apply_anthropometry_inplace",
     "build_upper_body_mjcf",
+    "compute_baseline_alignment_rotation",
     "compute_batch_inverse_dynamics",
     "compute_region_overloads",
     "load_upper_body_model",

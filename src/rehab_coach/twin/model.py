@@ -188,6 +188,7 @@ def build_upper_body_mjcf(anthro: Anthropometry) -> str:
     return f"""<mujoco model="seated_upper_body_twin">
   <compiler angle="radian" autolimits="true"/>
   <option gravity="0 0 -9.81" timestep="0.01"/>
+  <statistic center="0 0 0.28" extent="1.05"/>
   <default>
     <joint armature="0.002"/>
   </default>
@@ -209,6 +210,7 @@ def build_upper_body_mjcf(anthro: Anthropometry) -> str:
     <!-- Fixed seated pelvis & chair base -->
     <body name="pelvis" pos="0 0 0">
       <geom name="geom_seat" type="box" pos="-0.02 0 -0.07" size="0.18 0.20 0.03" rgba="0.25 0.28 0.34 1" contype="0" conaffinity="0"/>
+      <geom name="geom_backrest" type="box" pos="-0.17 0 0.20" size="0.02 0.17 0.22" rgba="0.22 0.25 0.31 0.85" contype="0" conaffinity="0"/>
       <geom name="geom_pelvis" type="capsule" fromto="0 -0.11 0 0 0.11 0" size="0.055" rgba="0.30 0.36 0.46 1" contype="0" conaffinity="0"/>
 
       <body name="torso" pos="0 0 0.02">
@@ -224,6 +226,7 @@ def build_upper_body_mjcf(anthro: Anthropometry) -> str:
           <inertial pos="0 0 0.04" mass="{head_mass:.4f}" diaginertia="0.035 0.035 0.025"/>
           <geom name="geom_neck" type="capsule" fromto="0 0 -0.12 0 0 -0.02" size="0.035" rgba="0.68 0.74 0.82 1" contype="0" conaffinity="0"/>
           <geom name="geom_head" type="sphere" pos="0 0 0.05" size="0.085" rgba="0.72 0.78 0.86 1" contype="0" conaffinity="0"/>
+          <geom name="geom_visor" type="box" pos="0.078 0 0.055" size="0.015 0.048 0.018" rgba="0.24 0.34 0.48 1" contype="0" conaffinity="0"/>
         </body>
         {left_arm_xml}
         {right_arm_xml}
@@ -243,3 +246,30 @@ def load_upper_body_model(
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     return model, data
+
+
+_INPLACE_MODEL_ATTRS: tuple[str, ...] = (
+    "body_pos",
+    "body_ipos",
+    "body_mass",
+    "body_inertia",
+    "site_pos",
+    "geom_pos",
+    "geom_quat",
+    "geom_size",
+    "geom_rbound",
+    "geom_aabb",
+)
+
+
+def apply_anthropometry_inplace(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    anthro: Anthropometry,
+) -> None:
+    """Update segment dimensions and inertias on an existing ``MjModel`` without replacing it."""
+    ref_model, _ = load_upper_body_model(anthro)
+    for attr in _INPLACE_MODEL_ATTRS:
+        getattr(model, attr)[:] = getattr(ref_model, attr)
+    mujoco.mj_setConst(model, data)
+    mujoco.mj_forward(model, data)
