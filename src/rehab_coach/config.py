@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -50,16 +50,46 @@ class ThresholdConfig:
 
 
 @dataclass(slots=True)
+class TorqueRefConfig:
+    lumbar: float = 35.0
+    shoulder: float = 22.0
+    elbow: float = 12.0
+
+
+@dataclass(slots=True)
+class TwinConfig:
+    body_mass_kg: float = 75.0
+    ik_max_iters: int = 15
+    ik_damping: float = 0.03
+    ik_step_size: float = 0.7
+    ik_posture_weight: float = 0.02
+    ik_shoulder_rot_weight: float = 0.08
+    qpos_min_cutoff: float = 2.5
+    qpos_beta: float = 0.5
+    qvel_min_cutoff: float = 3.0
+    qvel_beta: float = 0.2
+    max_qacc_rad_s2: float = 25.0
+    torque_ref_nm: TorqueRefConfig = field(default_factory=TorqueRefConfig)
+
+
+@dataclass(slots=True)
 class AppConfig:
     camera: CameraConfig
     pose: PoseConfig
     filter: FilterConfig
     calibration: CalibrationConfig
     thresholds: ThresholdConfig
+    twin: TwinConfig = field(default_factory=TwinConfig)
 
 
 def _build_section(cls: type[Any], raw: dict[str, Any] | None) -> Any:
     return cls(**(raw or {}))
+
+
+def _build_twin_config(raw: dict[str, Any] | None) -> TwinConfig:
+    data = dict(raw or {})
+    torque_ref = _build_section(TorqueRefConfig, data.pop("torque_ref_nm", None))
+    return TwinConfig(**data, torque_ref_nm=torque_ref)
 
 
 def load_config(path: str | Path) -> AppConfig:
@@ -74,4 +104,5 @@ def load_config(path: str | Path) -> AppConfig:
         filter=_build_section(FilterConfig, data.get("filter")),
         calibration=_build_section(CalibrationConfig, data.get("calibration")),
         thresholds=_build_section(ThresholdConfig, data.get("thresholds")),
+        twin=_build_twin_config(data.get("twin")),
     )

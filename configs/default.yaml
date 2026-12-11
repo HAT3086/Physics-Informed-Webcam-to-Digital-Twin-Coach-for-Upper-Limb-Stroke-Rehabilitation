@@ -27,3 +27,20 @@ thresholds:
   trunk_lateral_lean_deg: 12.0
   trunk_rotation_deg: 15.0
   shoulder_elevation_cm: 3.0
+
+twin:
+  body_mass_kg: 75.0
+  ik_max_iters: 15
+  ik_damping: 0.03
+  ik_step_size: 0.7
+  ik_posture_weight: 0.02
+  ik_shoulder_rot_weight: 0.08
+  qpos_min_cutoff: 2.5
+  qpos_beta: 0.5
+  qvel_min_cutoff: 3.0
+  qvel_beta: 0.2
+  max_qacc_rad_s2: 25.0
+  torque_ref_nm:
+    lumbar: 35.0
+    shoulder: 22.0
+    elbow: 12.0
