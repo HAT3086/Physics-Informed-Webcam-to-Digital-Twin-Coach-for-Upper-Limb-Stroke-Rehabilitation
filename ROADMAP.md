@@ -29,9 +29,9 @@ flowchart LR
 
 | Phase / Week | Focus | Status | Key Verification / Exit Gate |
 | :--- | :--- | :--- | :--- |
-| **Phase 0 & Week 1** | `uv` Python 3.12 env + Live 3D Pose & Calibration | **Done** | `10/10` unit tests passing; headless webcam `mean=17.32 ms` |
-| **Week 2** | MuJoCo Anatomical Twin, Differential IK & `mj_inverse` | **Next** | IK convergence + monotonic torque rise on lean/hike tests |
-| **Week 3** | TRSPD Clinical Dataset Ingestion & Physics Features | Pending | Subject-wise split manifest + offline IK/torque tensor cache |
+| **Phase 0 & Week 1** | `uv` Python 3.12 env + Live 3D Pose & Calibration | **Done** | `10/10` unit tests passing; `origin/main` synced at `7c76274` |
+| **Week 2** | MuJoCo Anatomical Twin, Differential IK & `mj_inverse` | **Done (ready for visual review)** | `19/19` tests passing; synthetic IK `0.13 mm`, `0.34 ms/frame` |
+| **Week 3** | TRSPD Clinical Dataset Ingestion & Physics Features | **Next** | Subject-wise split manifest + offline IK/torque tensor cache |
 | **Week 4** | PyTorch TCN / Transformer & 3-Way Ablation | Pending | Cross-subject F1, AUROC, and latency comparison table |
 | **Week 5** | Closed-Loop Real-Time Integration | Pending | End-to-end live loop at `>= 25–30 FPS` (`< 40 ms/frame`) |
 | **Week 6** | Robustness, Calibration & Testing Polish | Pending | Left/right arm support, occlusion gating, expanded test suite |
@@ -48,14 +48,15 @@ flowchart LR
 - [x] Implement 2-second neutral seated calibration ([calibration.py](src/rehab_coach/vision/calibration.py))
 - [x] Implement MediaPipe Pose Landmarker `VIDEO` wrapper & live OpenCV HUD/recorder ([pose_estimator.py](src/rehab_coach/vision/pose_estimator.py), [run_webcam_pose.py](scripts/run_webcam_pose.py))
 - [x] Unit tests (`10/10` passing) & headless webcam smoke test (`mean=17.32 ms`, `p95=26.25 ms`)
-- [ ] User live-window check + optional sample recording (`outputs/sample_reach.npz`) & `git push origin main`
+- [x] User live-window check & `git push origin main` (`7c76274`)
 
 ### Week 2 — MuJoCo Anatomical Twin, Differential IK & Inverse Dynamics
-- [ ] Build or import seated upper-body anatomical MuJoCo MJCF (pelvis base, lumbar flexion/lateral-bend/rotation, shoulder elevation/glenohumeral, elbow) with realistic segment masses/inertias
-- [ ] Implement Damped Least-Squares Jacobian Differential IK tracker (`src/rehab_coach/twin/ik.py`) retargeting canonical 3D landmarks -> `qpos`
-- [ ] Implement smoothed `qvel`/`qacc` estimation & `mujoco.mj_inverse` generalized torque computation (`qfrc_inverse`)
-- [ ] Build live MuJoCo twin viewer coloring joints by normalized torque overload + offline `.npz` replay script
-- [ ] Unit tests verifying IK convergence and monotonic lumbar/shoulder torque increase under synthetic lean/hike motions
+- [x] Build seated upper-body anatomical MuJoCo MJCF ([model.py](src/rehab_coach/twin/model.py): pelvis base, lumbar flexion/lateral-bend/rotation, shoulder elevation/glenohumeral, elbow) with Winter (2009) segment masses/inertias
+- [x] Implement Damped Least-Squares Jacobian Differential IK tracker ([ik.py](src/rehab_coach/twin/ik.py)) retargeting canonical 3D landmarks -> `qpos`
+- [x] Implement smoothed `qvel`/`qacc` estimation & `mujoco.mj_inverse` generalized torque computation ([dynamics.py](src/rehab_coach/twin/dynamics.py))
+- [x] Build live MuJoCo twin viewer coloring joints by normalized torque overload + synthetic/replay/webcam demo CLI ([twin.py](src/rehab_coach/twin/twin.py), [run_twin_demo.py](scripts/run_twin_demo.py))
+- [x] Unit tests verifying IK convergence and monotonic lumbar/shoulder torque increase under synthetic lean/hike motions ([test_twin_ik.py](tests/test_twin_ik.py), [test_twin_dynamics.py](tests/test_twin_dynamics.py))
+- [ ] User interactive MuJoCo viewer check & `git push origin feat/week2-mujoco-twin`
 
 ### Week 3 — Clinical Dataset Ingestion (TRSPD) & Physics Feature Pipeline
 - [ ] Download & parse **Toronto Rehab Stroke Pose Dataset (TRSPD)** (`src/rehab_coach/data/trspd.py`)
@@ -110,6 +111,11 @@ uv run pytest -v
 # Run live webcam pose pipeline & save a sample recording for Week 2
 uv run python scripts/run_webcam_pose.py --record outputs/sample_reach.npz
 
-# Push local commits to GitHub
-git push origin main
+# Run Week-2 MuJoCo digital twin demos (synthetic, .npz replay, or live webcam+twin)
+uv run python scripts/run_twin_demo.py --mode synthetic
+uv run python scripts/run_twin_demo.py --mode replay --input outputs/sample_reach.npz
+uv run python scripts/run_twin_demo.py --mode webcam
+
+# Push feature branch to GitHub
+git push -u origin feat/week2-mujoco-twin
 ```

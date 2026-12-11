@@ -1,0 +1,216 @@
+"""Unit tests for the MuJoCo upper-body MJCF model and Differential IK solver."""
+
+from __future__ import annotations
+
+import mujoco
+import numpy as np
+
+from rehab_coach.twin.ik import DifferentialIKSolver
+from rehab_coach.twin.model import (
+    JOINT_NAMES,
+    LOAD_INDICATOR_GEOMS,
+    TRACKED_LANDMARK_INDICES,
+    TRACKED_SITE_NAMES,
+    Anthropometry,
+    load_upper_body_model,
+)
+from rehab_coach.twin.twin import (
+    BiomechanicalTwin,
+    compute_baseline_alignment_rotation,
+)
+from rehab_coach.vision.calibration import CalibrationBaseline, NeutralCalibrator
+from rehab_coach.vision.landmarks import (
+    IDX_LEFT_HIP,
+    IDX_NOSE,
+    IDX_RIGHT_HIP,
+    IDX_RIGHT_WRIST,
+    UpperBodyPoseFrame,
+)
+
+_JNT = {name: i for i, name in enumerate(JOINT_NAMES)}
+
+
+def _fk_to_landmarks(model: mujoco.MjModel, data: mujoco.MjData, qpos: np.ndarray) -> np.ndarray:
+    data.qpos[:] = qpos
+    mujoco.mj_forward(model, data)
+    pts = np.zeros((9, 3), dtype=np.float64)
+    pts[IDX_LEFT_HIP] = [0.0, 0.11, 0.0]
+    pts[IDX_RIGHT_HIP] = [0.0, -0.11, 0.0]
+    pts[IDX_NOSE] = [0.05, 0.0, 0.70]
+    for k, sname in enumerate(TRACKED_SITE_NAMES):
+        sid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, sname)
+        pts[TRACKED_LANDMARK_INDICES[k]] = data.site_xpos[sid]
+    return pts
+
+
+def test_model_metadata_and_sites_match() -> None:
+    model, _ = load_upper_body_model()
+    assert model.nq == len(JOINT_NAMES) == 13
+    assert model.nv == len(JOINT_NAMES) == 13
+
+    for idx, name in enumerate(JOINT_NAMES):
+        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+        assert jid == idx
+
+    for sname in TRACKED_SITE_NAMES:
+        assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, sname) >= 0
+
+    for gname in LOAD_INDICATOR_GEOMS.values():
+        assert mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, gname) >= 0
+
+
+def test_fk_ik_roundtrip_multi_joint() -> None:
+    model, data = load_upper_body_model()
+    q_gt = np.zeros(model.nq, dtype=np.float64)
+    q_gt[_JNT["lumbar_flexion"]] = np.radians(20.0)
+    q_gt[_JNT["right_clavicle_elevation"]] = np.radians(15.0)
+    q_gt[_JNT["right_shoulder_abduction"]] = np.radians(70.0)
+    q_gt[_JNT["right_elbow_flexion"]] = np.radians(45.0)
+
+    targets = _fk_to_landmarks(model, data, q_gt)
+    solver = DifferentialIKSolver(model, max_iters=40, damping=0.02, step_size=0.8)
+    res = solver.solve(targets)
+
+    assert res.mean_error_m < 0.005
+    assert np.max(res.site_errors_m) < 0.01
+    assert np.isclose(res.qpos[_JNT["lumbar_flexion"]], q_gt[_JNT["lumbar_flexion"]], atol=0.06)
+    assert np.isclose(
+        res.qpos[_JNT["right_shoulder_abduction"]], q_gt[_JNT["right_shoulder_abduction"]], atol=0.08
+    )
+    assert np.isclose(res.qpos[_JNT["right_elbow_flexion"]], q_gt[_JNT["right_elbow_flexion"]], atol=0.08)
+
+
+def test_visibility_gating_downweights_corrupted_wrist() -> None:
+    model, data = load_upper_body_model()
+    q_gt = np.zeros(model.nq, dtype=np.float64)
+    q_gt[_JNT["right_shoulder_abduction"]] = np.radians(45.0)
+    q_gt[_JNT["right_elbow_flexion"]] = np.radians(40.0)
+
+    targets = _fk_to_landmarks(model, data, q_gt)
+    corrupted = targets.copy()
+    corrupted[IDX_RIGHT_WRIST] += np.array([0.45, -0.40, 0.35])
+
+    vis_full = np.ones(9, dtype=np.float64)
+    vis_low = np.ones(9, dtype=np.float64)
+    vis_low[IDX_RIGHT_WRIST] = 0.05
+
+    solver_unmasked = DifferentialIKSolver(model, max_iters=30)
+    res_unmasked = solver_unmasked.solve(corrupted, visibility=vis_full)
+
+    solver_masked = DifferentialIKSolver(model, max_iters=30)
+    res_masked = solver_masked.solve(corrupted, visibility=vis_low)
+
+    # Low visibility on corrupted wrist prevents dragging torso/shoulders as far off-pose
+    torso_err_unmasked = abs(res_unmasked.qpos[_JNT["lumbar_flexion"]]) + abs(
+        res_unmasked.qpos[_JNT["lumbar_lateral_bend"]]
+    )
+    torso_err_masked = abs(res_masked.qpos[_JNT["lumbar_flexion"]]) + abs(
+        res_masked.qpos[_JNT["lumbar_lateral_bend"]]
+    )
+    assert torso_err_masked < torso_err_unmasked
+
+
+def test_anthropometry_from_calibration_baseline() -> None:
+    baseline = CalibrationBaseline(
+        neutral_trunk_forward_deg=0.0,
+        neutral_trunk_lateral_deg=0.0,
+        neutral_shoulder_yaw_deg=0.0,
+        neutral_left_shoulder_proj_m=0.52,
+        neutral_right_shoulder_proj_m=0.52,
+        torso_length_m=0.54,
+        left_upper_arm_m=0.32,
+        right_upper_arm_m=0.31,
+        left_forearm_m=0.26,
+        right_forearm_m=0.25,
+        shoulder_width_m=0.42,
+    )
+    anthro = Anthropometry.from_calibration_baseline(baseline, body_mass_kg=70.0)
+    model, _ = load_upper_body_model(anthro)
+    assert model.nq == len(JOINT_NAMES)
+
+    # Extreme noisy baseline values are safely clamped and still compile
+    noisy_baseline = CalibrationBaseline(
+        neutral_trunk_forward_deg=0.0,
+        neutral_trunk_lateral_deg=0.0,
+        neutral_shoulder_yaw_deg=0.0,
+        neutral_left_shoulder_proj_m=0.1,
+        neutral_right_shoulder_proj_m=0.1,
+        torso_length_m=0.02,
+        left_upper_arm_m=2.0,
+        right_upper_arm_m=-0.5,
+        left_forearm_m=0.01,
+        right_forearm_m=3.0,
+        shoulder_width_m=0.01,
+    )
+    clamped = Anthropometry.from_calibration_baseline(noisy_baseline)
+    assert 0.35 <= clamped.torso_length_m <= 0.70
+    assert 0.18 <= clamped.right_upper_arm_m <= 0.45
+    model2, _ = load_upper_body_model(clamped)
+    assert model2.nq == len(JOINT_NAMES)
+
+
+def test_inplace_rebuild_preserves_model_identity_and_matches_fresh_compile() -> None:
+    twin = BiomechanicalTwin()
+    old_model = twin.model
+    old_data = twin.data
+
+    baseline = CalibrationBaseline(
+        neutral_trunk_forward_deg=0.0,
+        neutral_trunk_lateral_deg=0.0,
+        neutral_shoulder_yaw_deg=0.0,
+        neutral_left_shoulder_proj_m=0.56,
+        neutral_right_shoulder_proj_m=0.56,
+        torso_length_m=0.56,
+        left_upper_arm_m=0.33,
+        right_upper_arm_m=0.33,
+        left_forearm_m=0.27,
+        right_forearm_m=0.27,
+        shoulder_width_m=0.42,
+    )
+    twin.rebuild_for_baseline(baseline)
+    assert twin.model is old_model
+    assert twin.data is old_data
+
+    fresh_model, fresh_data = load_upper_body_model(
+        Anthropometry.from_calibration_baseline(baseline, body_mass_kg=twin.cfg.body_mass_kg)
+    )
+    q_test = np.linspace(-0.15, 0.30, twin.model.nq)
+    twin.data.qpos[:] = q_test
+    fresh_data.qpos[:] = q_test
+    mujoco.mj_inverse(twin.model, twin.data)
+    mujoco.mj_inverse(fresh_model, fresh_data)
+
+    assert np.allclose(twin.data.site_xpos, fresh_data.site_xpos, atol=1e-12)
+    assert np.allclose(twin.data.qfrc_inverse, fresh_data.qfrc_inverse, atol=1e-12)
+
+
+def test_baseline_alignment_removes_camera_tilt_and_yaw() -> None:
+    model, data = load_upper_body_model()
+    q_tilted = np.zeros(model.nq, dtype=np.float64)
+    q_tilted[_JNT["lumbar_flexion"]] = np.radians(15.0)
+    q_tilted[_JNT["lumbar_rotation"]] = np.radians(20.0)
+    tilted_pts = _fk_to_landmarks(model, data, q_tilted)
+
+    cal = NeutralCalibrator(duration_sec=0.3, min_frames=4)
+    for i in range(6):
+        cal.update(
+            UpperBodyPoseFrame(
+                timestamp_sec=i * 0.1,
+                world_xyz=tilted_pts.copy(),
+                image_xy=np.zeros((9, 2), dtype=np.float64),
+                visibility=np.ones(9, dtype=np.float64),
+                is_reliable=True,
+            )
+        )
+    assert cal.is_calibrated and cal.baseline is not None
+
+    rot = compute_baseline_alignment_rotation(cal.baseline)
+    assert np.allclose(rot @ rot.T, np.eye(3), atol=1e-10)
+    assert np.isclose(np.linalg.det(rot), 1.0, atol=1e-10)
+
+    twin = BiomechanicalTwin()
+    twin.rebuild_for_baseline(cal.baseline)
+    _, id_res = twin.step(tilted_pts, 1.0)
+    assert abs(id_res.torque_by_joint["lumbar_flexion"]) < 1.0
+    assert abs(id_res.torque_by_joint["lumbar_lateral_bend"]) < 1.0
+    assert abs(id_res.torque_by_joint["lumbar_rotation"]) < 1.0

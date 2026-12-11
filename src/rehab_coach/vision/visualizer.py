@@ -38,14 +38,17 @@ def draw_pose_hud(
     calibration_progress: float,
     is_calibrated: bool,
     is_recording: bool = False,
+    mirror: bool = False,
+    twin_overloads: dict[str, float] | None = None,
+    show_record_hint: bool = True,
 ) -> np.ndarray:
     """Render upper-body skeleton and biomechanical telemetry panel onto a frame."""
-    canvas = frame_bgr.copy()
+    canvas = cv2.flip(frame_bgr, 1) if mirror else frame_bgr.copy()
     h, w = canvas.shape[:2]
 
     if pose_frame is not None:
         pts_px = [
-            (int(round(x * w)), int(round(y * h)))
+            (int(round((1.0 - x if mirror else x) * w)), int(round(y * h)))
             for x, y in pose_frame.image_xy
         ]
         for i, j in UPPER_BODY_EDGES:
@@ -59,8 +62,13 @@ def draw_pose_hud(
             cv2.circle(canvas, (px, py), 5, (20, 20, 20), 1, cv2.LINE_AA)
 
     # Semi-transparent telemetry panel
-    panel_w = 390
-    panel_h = 265 if metrics is not None else 115
+    panel_w = 420 if (metrics is not None and twin_overloads is not None) else 390
+    if metrics is None:
+        panel_h = 115
+    elif twin_overloads is not None:
+        panel_h = 291
+    else:
+        panel_h = 265
     overlay = canvas.copy()
     cv2.rectangle(overlay, (12, 12), (12 + panel_w, 12 + panel_h), (18, 22, 28), -1)
     cv2.addWeighted(overlay, 0.72, canvas, 0.28, 0.0, canvas)
@@ -132,6 +140,17 @@ def draw_pose_hud(
                 _COLOR_TEXT,
             ),
         ]
+        if twin_overloads is not None:
+            lumb = twin_overloads.get("lumbar", 0.0)
+            l_sh = twin_overloads.get("left_shoulder", 0.0)
+            r_sh = twin_overloads.get("right_shoulder", 0.0)
+            peak_load = max(twin_overloads.values()) if twin_overloads else 0.0
+            rows.append(
+                (
+                    f"Twin Load (x)  : Lumb {lumb:4.2f} | L-Sh {l_sh:4.2f} | R-Sh {r_sh:4.2f}",
+                    _metric_color(peak_load, 1.0),
+                )
+            )
         for label, color in rows:
             cv2.putText(canvas, label, (24, y), font, 0.50, color, 1, cv2.LINE_AA)
             y += 24
@@ -141,9 +160,14 @@ def draw_pose_hud(
     # Bottom control bar
     bar_h = 30
     cv2.rectangle(canvas, (0, h - bar_h), (w, h), (18, 22, 28), -1)
+    hint_text = (
+        "[C] Recalibrate   [R] Toggle Record   [Q] Quit"
+        if show_record_hint
+        else "[C] Recalibrate   [Q] Quit"
+    )
     cv2.putText(
         canvas,
-        "[C] Recalibrate   [R] Toggle Record   [Q] Quit",
+        hint_text,
         (16, h - 9),
         font,
         0.50,

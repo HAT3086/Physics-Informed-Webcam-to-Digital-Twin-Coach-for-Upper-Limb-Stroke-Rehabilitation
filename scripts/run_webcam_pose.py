@@ -127,9 +127,6 @@ def main() -> int:
                 if not ok:
                     break
 
-                if is_webcam and cfg.camera.flip_horizontal:
-                    frame_bgr = cv2.flip(frame_bgr, 1)
-
                 now = time.perf_counter()
                 dt_loop = max(now - prev_frame_t, 1e-6)
                 prev_frame_t = now
@@ -173,6 +170,7 @@ def main() -> int:
                         calibration_progress=calibrator.progress(timestamp_sec),
                         is_calibrated=calibrator.is_calibrated,
                         is_recording=recording_enabled,
+                        mirror=is_webcam and cfg.camera.flip_horizontal,
                     )
                     cv2.imshow(window_name, hud)
                     key = cv2.waitKey(1) & 0xFF

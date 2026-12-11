@@ -10,8 +10,8 @@ Real-time upper-limb stroke rehabilitation assessment coupling **3D pose estimat
    - Extracts metric 3D upper-body landmarks via MediaPipe Pose Landmarker (`pose_world_landmarks`), transformed into a canonical right-handed Z-up frame centered at the pelvis midpoint.
    - Smooths 3D keypoints with a vectorized **One-Euro Filter** (`min_cutoff`, `beta`, `d_cutoff`) and runs a 2-second neutral seated calibration to normalize posture baselines and limb segment lengths.
    - Computes live upper-limb kinematics: trunk forward/lateral lean, axial trunk rotation, shoulder hiking along the spine axis, shoulder elevation angles, and elbow flexion.
-2. **MuJoCo Biomechanical Twin & Inverse Dynamics (`Week 2`)**
-   - Retargets calibrated 3D trajectories onto an anatomical upper-body MuJoCo model via Damped Least-Squares Differential IK and computes generalized joint loads (`mj_inverse`).
+2. **MuJoCo Biomechanical Twin & Inverse Dynamics (`src/rehab_coach/twin/`)**
+   - Retargets calibrated 3D trajectories onto a 13-DOF seated anatomical upper-body MuJoCo model via Damped Least-Squares Differential IK and computes generalized joint loads (`mj_inverse`) with green-to-red overload heatmapping.
 3. **Temporal AI Research Core (`Weeks 3–4`)**
    - Benchmarks PyTorch TCN and Transformer models on the **Toronto Rehab Stroke Pose Dataset (TRSPD)** under cross-subject validation, evaluating whether physics-informed inverse-dynamics torque features improve subtle compensation detection over raw 3D keypoints alone.
 4. **Closed-Loop Coaching & Profiling (`Weeks 5–8`)**
@@ -52,6 +52,23 @@ Hotkeys in the live window:
 - `C` — Recalibrate 2-second neutral seated posture
 - `R` — Toggle recording (when `--record` or default output path is enabled)
 - `Q` / `Esc` — Quit
+
+---
+
+## Usage (Week 2: MuJoCo Biomechanical Digital Twin)
+
+Run the MuJoCo digital twin with joint-load overload heatmaps in three modes:
+
+```powershell
+# 1. Synthetic compensation sequence (neutral -> forward lean -> lateral lean -> shoulder hike -> abduction)
+uv run python scripts/run_twin_demo.py --mode synthetic
+
+# 2. Replay a saved Week-1 .npz recording
+uv run python scripts/run_twin_demo.py --mode replay --input outputs/sample_reach.npz
+
+# 3. Live webcam + MuJoCo digital twin side-by-side
+uv run python scripts/run_twin_demo.py --mode webcam
+```
 
 ---
 
