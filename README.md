@@ -12,8 +12,9 @@ Real-time upper-limb stroke rehabilitation assessment coupling **3D pose estimat
    - Computes live upper-limb kinematics: trunk forward/lateral lean, axial trunk rotation, shoulder hiking along the spine axis, shoulder elevation angles, and elbow flexion.
 2. **MuJoCo Biomechanical Twin & Inverse Dynamics (`src/rehab_coach/twin/`)**
    - Retargets calibrated 3D trajectories onto a 13-DOF seated anatomical upper-body MuJoCo model via Damped Least-Squares Differential IK and computes generalized joint loads (`mj_inverse`) with green-to-red overload heatmapping.
-3. **Temporal AI Research Core (`Weeks 3–4`)**
-   - Benchmarks PyTorch TCN and Transformer models on the **Toronto Rehab Stroke Pose Dataset (TRSPD)** under cross-subject validation, evaluating whether physics-informed inverse-dynamics torque features improve subtle compensation detection over raw 3D keypoints alone.
+3. **Clinical Data & Temporal AI Research Core (`src/rehab_coach/data/`, Week 4)**
+   - Ingests the **Toronto Rehab Stroke Pose Dataset (TRSPD)** (19 subjects, 149 trials, 70,845 frames), generates subject-disjoint GroupKFold and LOSO split manifests, and caches offline MuJoCo IK + `mj_inverse` physics features (`world_xyz`, `qpos`, `qvel`, `qacc`, `qfrc_inverse`, `region_overloads`).
+   - Benchmarks PyTorch TCN and Transformer models (Week 4) to evaluate whether physics-informed inverse-dynamics torque features improve compensation detection over raw 3D keypoints alone.
 4. **Closed-Loop Coaching & Profiling (`Weeks 5–8`)**
    - Live side-by-side webcam HUD + MuJoCo joint-load visualization, latency profiling, and multi-subject robustness evaluation.
 
@@ -68,6 +69,17 @@ uv run python scripts/run_twin_demo.py --mode replay --input outputs/sample_reac
 
 # 3. Live webcam + MuJoCo digital twin side-by-side
 uv run python scripts/run_twin_demo.py --mode webcam
+```
+
+---
+
+## Usage (Week 3: TRSPD Dataset & Offline Physics Features)
+
+Download and extract TRSPD into `data/raw/trspd/`, then run parallel MuJoCo Differential IK + `mj_inverse` feature extraction into `data/processed/trspd/`:
+
+```powershell
+uv run python scripts/download_trspd.py
+uv run python scripts/extract_trspd_features.py
 ```
 
 ---
