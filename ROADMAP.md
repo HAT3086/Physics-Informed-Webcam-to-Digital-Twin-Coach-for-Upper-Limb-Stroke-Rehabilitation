@@ -30,9 +30,9 @@ flowchart LR
 | Phase / Week | Focus | Status | Key Verification / Exit Gate |
 | :--- | :--- | :--- | :--- |
 | **Phase 0 & Week 1** | `uv` Python 3.12 env + Live 3D Pose & Calibration | **Done** | `10/10` unit tests passing; `origin/main` synced at `7c76274` |
-| **Week 2** | MuJoCo Anatomical Twin, Differential IK & `mj_inverse` | **Done (ready for visual review)** | `19/19` tests passing; synthetic IK `0.13 mm`, `0.34 ms/frame` |
-| **Week 3** | TRSPD Clinical Dataset Ingestion & Physics Features | **Next** | Subject-wise split manifest + offline IK/torque tensor cache |
-| **Week 4** | PyTorch TCN / Transformer & 3-Way Ablation | Pending | Cross-subject F1, AUROC, and latency comparison table |
+| **Week 2** | MuJoCo Anatomical Twin, Differential IK & `mj_inverse` | **Done** | Merged to `main` (`eb77f98`); synthetic IK `0.13 mm`, `0.32 ms/frame` |
+| **Week 3** | TRSPD Clinical Dataset Ingestion & Physics Features | **Done (ready for push)** | `27/27` tests passing; `19` subjects / `149` trials / `70,845` frames (`mean IK=37.79 mm`) |
+| **Week 4** | PyTorch TCN / Transformer & 3-Way Ablation | **Next** | Cross-subject F1, AUROC, and latency comparison table |
 | **Week 5** | Closed-Loop Real-Time Integration | Pending | End-to-end live loop at `>= 25–30 FPS` (`< 40 ms/frame`) |
 | **Week 6** | Robustness, Calibration & Testing Polish | Pending | Left/right arm support, occlusion gating, expanded test suite |
 | **Weeks 7–8** | Benchmarks, Demo Video & CV Packaging | Pending | Side-by-side demo recording, ablation README, final CV bullets |
@@ -56,12 +56,13 @@ flowchart LR
 - [x] Implement smoothed `qvel`/`qacc` estimation & `mujoco.mj_inverse` generalized torque computation ([dynamics.py](src/rehab_coach/twin/dynamics.py))
 - [x] Build live MuJoCo twin viewer coloring joints by normalized torque overload + synthetic/replay/webcam demo CLI ([twin.py](src/rehab_coach/twin/twin.py), [run_twin_demo.py](scripts/run_twin_demo.py))
 - [x] Unit tests verifying IK convergence and monotonic lumbar/shoulder torque increase under synthetic lean/hike motions ([test_twin_ik.py](tests/test_twin_ik.py), [test_twin_dynamics.py](tests/test_twin_dynamics.py))
-- [ ] User interactive MuJoCo viewer check & `git push origin feat/week2-mujoco-twin`
+- [x] User interactive MuJoCo viewer check & `git push origin feat/week2-mujoco-twin` (merged in `eb77f98`)
 
 ### Week 3 — Clinical Dataset Ingestion (TRSPD) & Physics Feature Pipeline
-- [ ] Download & parse **Toronto Rehab Stroke Pose Dataset (TRSPD)** (`src/rehab_coach/data/trspd.py`)
-- [ ] Map Kinect upper-body skeleton joints into canonical Z-up pelvis-centered frame + subject-wise split manifest (zero subject leakage)
-- [ ] Run offline MuJoCo IK + `mj_inverse` over TRSPD trajectories and cache feature tensors (`raw_xyz`, `qpos/qvel`, `qfrc_inverse`)
+- [x] Download & parse **Toronto Rehab Stroke Pose Dataset (TRSPD)** ([download_trspd.py](scripts/download_trspd.py), [trspd.py](src/rehab_coach/data/trspd.py): 19 subjects, 149 trials, 70,845 frames, 1-indexed `{1..4}` label mapping)
+- [x] Map Kinect upper-body skeleton joints into canonical Z-up pelvis-centered frame with rigid arm-sum de-normalization (`DEFAULT_ARM_SUM_M = 1.08`) + subject-disjoint GroupKFold & LOSO split manifest ([splits.py](src/rehab_coach/data/splits.py))
+- [x] Run offline MuJoCo IK + `mj_inverse` over all TRSPD trajectories and cache feature tensors (`data/processed/trspd`, [features.py](src/rehab_coach/data/features.py), [extract_trspd_features.py](scripts/extract_trspd_features.py), [test_trspd_data.py](tests/test_trspd_data.py))
+- [ ] User review & `git push -u origin feat/week3-trspd-data`
 
 ### Week 4 — PyTorch Temporal Models & Physics-Informed Ablation
 - [ ] Implement PyTorch **TCN** and lightweight **Time-Series Transformer** for multi-label compensation detection (trunk lean, trunk rotation, shoulder elevation)
@@ -116,6 +117,10 @@ uv run python scripts/run_twin_demo.py --mode synthetic
 uv run python scripts/run_twin_demo.py --mode replay --input outputs/sample_reach.npz
 uv run python scripts/run_twin_demo.py --mode webcam
 
+# Run Week-3 TRSPD download and offline MuJoCo physics extraction
+uv run python scripts/download_trspd.py
+uv run python scripts/extract_trspd_features.py
+
 # Push feature branch to GitHub
-git push -u origin feat/week2-mujoco-twin
+git push -u origin feat/week3-trspd-data
 ```

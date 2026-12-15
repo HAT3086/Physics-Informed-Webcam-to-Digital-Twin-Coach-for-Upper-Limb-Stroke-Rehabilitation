@@ -12,8 +12,8 @@ build/
 models/*.task
 models/*.onnx
 models/*.pth
-data/
-outputs/
+/data/
+/outputs/
 *.npz
 *.mp4
 
