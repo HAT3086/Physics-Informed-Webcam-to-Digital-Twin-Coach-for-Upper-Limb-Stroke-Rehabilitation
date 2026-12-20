@@ -12,9 +12,9 @@ Real-time upper-limb stroke rehabilitation assessment coupling **3D pose estimat
    - Computes live upper-limb kinematics: trunk forward/lateral lean, axial trunk rotation, shoulder hiking along the spine axis, shoulder elevation angles, and elbow flexion.
 2. **MuJoCo Biomechanical Twin & Inverse Dynamics (`src/rehab_coach/twin/`)**
    - Retargets calibrated 3D trajectories onto a 13-DOF seated anatomical upper-body MuJoCo model via Damped Least-Squares Differential IK and computes generalized joint loads (`mj_inverse`) with green-to-red overload heatmapping.
-3. **Clinical Data & Temporal AI Research Core (`src/rehab_coach/data/`, Week 4)**
+3. **Clinical Data & Temporal AI Research Core (`src/rehab_coach/data/`, `src/rehab_coach/models/`)**
    - Ingests the **Toronto Rehab Stroke Pose Dataset (TRSPD)** (19 subjects, 149 trials, 70,845 frames), generates subject-disjoint GroupKFold and LOSO split manifests, and caches offline MuJoCo IK + `mj_inverse` physics features (`world_xyz`, `qpos`, `qvel`, `qacc`, `qfrc_inverse`, `region_overloads`).
-   - Benchmarks PyTorch TCN and Transformer models (Week 4) to evaluate whether physics-informed inverse-dynamics torque features improve compensation detection over raw 3D keypoints alone.
+   - Trains and benchmarks causal PyTorch **TCN** and lightweight **Temporal Transformer** classifiers across `raw_xyz`, `ik_kinematics`, and `physics_informed` feature representations under zero-leakage cross-subject validation.
 4. **Closed-Loop Coaching & Profiling (`Weeks 5–8`)**
    - Live side-by-side webcam HUD + MuJoCo joint-load visualization, latency profiling, and multi-subject robustness evaluation.
 
@@ -81,6 +81,33 @@ Download and extract TRSPD into `data/raw/trspd/`, then run parallel MuJoCo Diff
 uv run python scripts/download_trspd.py
 uv run python scripts/extract_trspd_features.py
 ```
+
+---
+
+## Usage (Week 4: Temporal Models & Physics-Informed Ablation)
+
+Run the full 2 × 3 ablation benchmark (`TCN` and `Transformer` across `raw_xyz`, `ik_kinematics`, and `physics_informed` on `group_kfold_5`) and export the best checkpoint to `models/rehab_classifier_best.pth`:
+
+```powershell
+uv run python -u scripts/run_ablation.py
+```
+
+Or train a single configuration:
+
+```powershell
+uv run python scripts/train_model.py --model tcn --features raw_xyz --split group_kfold_5
+```
+
+Verified `group_kfold_5` (25 epochs, CUDA RTX 4060) results:
+
+| Model | Feature Set | Dim | Params | OOF Macro-F1 | OOF Macro-AUROC | Stroke Any-Comp AUROC | GPU / CPU Lat (ms) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `tcn` | `raw_xyz` | 27 | 102,404 | 0.5722 | **0.8183** | 0.6107 | 1.63 / 1.52 |
+| `tcn` | `ik_kinematics` | 26 | 102,340 | 0.5721 | 0.7954 | **0.6294** | 1.60 / 1.71 |
+| `tcn` | `physics_informed` | 39 | 103,172 | 0.5642 | 0.7829 | 0.5807 | 1.59 / 1.53 |
+| `transformer` | `raw_xyz` | 27 | 69,508 | **0.5871** | 0.7939 | 0.6118 | **0.77 / 0.47** |
+| `transformer` | `ik_kinematics` | 26 | 69,444 | 0.5545 | 0.7651 | 0.6043 | 0.79 / 0.51 |
+| `transformer` | `physics_informed` | 39 | 70,276 | 0.5462 | 0.7418 | 0.5489 | 0.78 / 0.49 |
 
 ---
 

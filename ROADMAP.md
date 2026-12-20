@@ -31,9 +31,9 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **Phase 0 & Week 1** | `uv` Python 3.12 env + Live 3D Pose & Calibration | **Done** | `10/10` unit tests passing; `origin/main` synced at `7c76274` |
 | **Week 2** | MuJoCo Anatomical Twin, Differential IK & `mj_inverse` | **Done** | Merged to `main` (`eb77f98`); synthetic IK `0.13 mm`, `0.32 ms/frame` |
-| **Week 3** | TRSPD Clinical Dataset Ingestion & Physics Features | **Done (ready for push)** | `27/27` tests passing; `19` subjects / `149` trials / `70,845` frames (`mean IK=37.79 mm`) |
-| **Week 4** | PyTorch TCN / Transformer & 3-Way Ablation | **Next** | Cross-subject F1, AUROC, and latency comparison table |
-| **Week 5** | Closed-Loop Real-Time Integration | Pending | End-to-end live loop at `>= 25–30 FPS` (`< 40 ms/frame`) |
+| **Week 3** | TRSPD Clinical Dataset Ingestion & Physics Features | **Done** | Merged to `main` (`d34712e`); `19` subjects / `149` trials / `70,845` frames (`mean IK=37.79 mm`) |
+| **Week 4** | PyTorch TCN / Transformer & 3-Way Ablation | **Done (ready for push)** | `32/32` tests passing; best OOF Macro-F1 `0.5871` (`transformer + raw_xyz`), `Macro-AUROC 0.8183` (`tcn + raw_xyz`) |
+| **Week 5** | Closed-Loop Real-Time Integration | **Next** | End-to-end live loop at `>= 25–30 FPS` (`< 40 ms/frame`) |
 | **Week 6** | Robustness, Calibration & Testing Polish | Pending | Left/right arm support, occlusion gating, expanded test suite |
 | **Weeks 7–8** | Benchmarks, Demo Video & CV Packaging | Pending | Side-by-side demo recording, ablation README, final CV bullets |
 
@@ -62,12 +62,13 @@ flowchart LR
 - [x] Download & parse **Toronto Rehab Stroke Pose Dataset (TRSPD)** ([download_trspd.py](scripts/download_trspd.py), [trspd.py](src/rehab_coach/data/trspd.py): 19 subjects, 149 trials, 70,845 frames, 1-indexed `{1..4}` label mapping)
 - [x] Map Kinect upper-body skeleton joints into canonical Z-up pelvis-centered frame with rigid arm-sum de-normalization (`DEFAULT_ARM_SUM_M = 1.08`) + subject-disjoint GroupKFold & LOSO split manifest ([splits.py](src/rehab_coach/data/splits.py))
 - [x] Run offline MuJoCo IK + `mj_inverse` over all TRSPD trajectories and cache feature tensors (`data/processed/trspd`, [features.py](src/rehab_coach/data/features.py), [extract_trspd_features.py](scripts/extract_trspd_features.py), [test_trspd_data.py](tests/test_trspd_data.py))
-- [ ] User review & `git push -u origin feat/week3-trspd-data`
+- [x] User review & `git push -u origin feat/week3-trspd-data` (merged in `d34712e`)
 
 ### Week 4 — PyTorch Temporal Models & Physics-Informed Ablation
-- [ ] Implement PyTorch **TCN** and lightweight **Time-Series Transformer** for multi-label compensation detection (trunk lean, trunk rotation, shoulder elevation)
-- [ ] Run Leave-One-Subject-Out / GroupKFold cross-validation
-- [ ] Run 3-way ablation study (Raw 3D keypoints vs. IK kinematics vs. IK kinematics + MuJoCo inverse-dynamics torques) and record F1, AUROC, and inference latency
+- [x] Implement PyTorch causal **TCN** ([tcn.py](src/rehab_coach/models/tcn.py)), lightweight Pre-LN **Transformer** ([transformer.py](src/rehab_coach/models/transformer.py)), causal sliding-window dataset with GPU `TensorWindowBatcher` ([dataset.py](src/rehab_coach/models/dataset.py)), and pure-NumPy/SciPy metrics ([metrics.py](src/rehab_coach/models/metrics.py))
+- [x] Implement subject-disjoint cross-validation trainer, `bfloat16` AMP training loop, checkpointing, and unit tests ([trainer.py](src/rehab_coach/models/trainer.py), [train_model.py](scripts/train_model.py), [test_models.py](tests/test_models.py))
+- [x] Run full 2 × 3 ablation study on `group_kfold_5` ([run_ablation.py](scripts/run_ablation.py)), log Macro-F1 / Macro-AUROC / Stroke Any-Comp AUROC / latency, and export best checkpoint (`models/rehab_classifier_best.pth`)
+- [ ] User review & `git push -u origin feat/week4-temporal-models`
 
 ### Week 5 — Closed-Loop Real-Time Integration
 - [ ] Connect live webcam -> One-Euro -> MuJoCo IK/`mj_inverse` -> sliding-window PyTorch inference -> live compensation alerts & coaching cues
@@ -84,16 +85,16 @@ flowchart LR
 
 ---
 
-## Research Ablation Tracker (Populated in Week 4)
+## Research Ablation Tracker (Week 4 — `group_kfold_5`, 25 epochs, CUDA)
 
-| Model | Input Features | Macro-F1 | AUROC | Inference Latency (ms) |
-| :--- | :--- | :---: | :---: | :---: |
-| TCN | Raw 3D Keypoints (`world_xyz`) | — | — | — |
-| TCN | IK Kinematics (`qpos`, `qvel`) | — | — | — |
-| TCN | IK Kinematics + MuJoCo Torques (`qfrc_inverse`) | — | — | — |
-| Transformer | Raw 3D Keypoints (`world_xyz`) | — | — | — |
-| Transformer | IK Kinematics (`qpos`, `qvel`) | — | — | — |
-| Transformer | IK Kinematics + MuJoCo Torques (`qfrc_inverse`) | — | — | — |
+| Model | Input Features | OOF Macro-F1 | OOF Macro-AUROC | Stroke Any-Comp AUROC | Latency GPU / CPU (ms) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| TCN | Raw 3D Keypoints (`world_xyz`, 27d) | 0.5722 | **0.8183** | 0.6107 | 1.63 / 1.52 |
+| TCN | IK Kinematics (`qpos`, `qvel`, 26d) | 0.5721 | 0.7954 | **0.6294** | 1.60 / 1.71 |
+| TCN | IK Kinematics + MuJoCo Torques (`qfrc_inverse`, 39d) | 0.5642 | 0.7829 | 0.5807 | 1.59 / 1.53 |
+| Transformer | Raw 3D Keypoints (`world_xyz`, 27d) | **0.5871** | 0.7939 | 0.6118 | **0.77 / 0.47** |
+| Transformer | IK Kinematics (`qpos`, `qvel`, 26d) | 0.5545 | 0.7651 | 0.6043 | 0.79 / 0.51 |
+| Transformer | IK Kinematics + MuJoCo Torques (`qfrc_inverse`, 39d) | 0.5462 | 0.7418 | 0.5489 | 0.78 / 0.49 |
 
 ---
 
@@ -121,6 +122,10 @@ uv run python scripts/run_twin_demo.py --mode webcam
 uv run python scripts/download_trspd.py
 uv run python scripts/extract_trspd_features.py
 
+# Run Week-4 full 2x3 ablation and single-model trainer
+uv run python -u scripts/run_ablation.py
+uv run python scripts/train_model.py --model tcn --features raw_xyz --split group_kfold_5
+
 # Push feature branch to GitHub
-git push -u origin feat/week3-trspd-data
+git push -u origin feat/week4-temporal-models
 ```
