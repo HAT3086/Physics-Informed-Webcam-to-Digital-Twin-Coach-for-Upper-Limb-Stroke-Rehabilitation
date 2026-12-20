@@ -46,3 +46,17 @@ twin:
     lumbar: 35.0
     shoulder: 22.0
     elbow: 12.0
+
+train:
+  window_size: 45
+  train_stride: 3
+  eval_stride: 1
+  batch_size: 512
+  epochs: 25
+  lr: 0.002
+  weight_decay: 0.01
+  dropout: 0.2
+  hidden_dim: 64
+  label_smoothing: 0.05
+  class_weight_power: 0.5
+  seed: 42

@@ -75,6 +75,22 @@ class TwinConfig:
 
 
 @dataclass(slots=True)
+class TrainConfig:
+    window_size: int = 45
+    train_stride: int = 3
+    eval_stride: int = 1
+    batch_size: int = 512
+    epochs: int = 25
+    lr: float = 0.002
+    weight_decay: float = 0.01
+    dropout: float = 0.2
+    hidden_dim: int = 64
+    label_smoothing: float = 0.05
+    class_weight_power: float = 0.5
+    seed: int = 42
+
+
+@dataclass(slots=True)
 class AppConfig:
     camera: CameraConfig
     pose: PoseConfig
@@ -82,6 +98,7 @@ class AppConfig:
     calibration: CalibrationConfig
     thresholds: ThresholdConfig
     twin: TwinConfig = field(default_factory=TwinConfig)
+    train: TrainConfig = field(default_factory=TrainConfig)
 
 
 def _build_section(cls: type[Any], raw: dict[str, Any] | None) -> Any:
@@ -107,4 +124,5 @@ def load_config(path: str | Path) -> AppConfig:
         calibration=_build_section(CalibrationConfig, data.get("calibration")),
         thresholds=_build_section(ThresholdConfig, data.get("thresholds")),
         twin=_build_twin_config(data.get("twin")),
+        train=_build_section(TrainConfig, data.get("train")),
     )
