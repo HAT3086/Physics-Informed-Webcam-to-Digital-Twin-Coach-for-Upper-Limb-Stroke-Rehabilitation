@@ -113,6 +113,10 @@ class BiomechanicalTwin:
         """Reset baseline posture alignment rotation to identity."""
         self._align_rot = np.eye(3, dtype=np.float64)
 
+    def align_world_xyz(self, world_xyz: np.ndarray) -> np.ndarray:
+        """Rotate pelvis-centered canonical landmarks into the calibrated upright frame."""
+        return np.asarray(world_xyz, dtype=np.float64) @ self._align_rot.T
+
     def reset(self) -> None:
         """Reset solver/filter state and return the twin to neutral pose."""
         self.ik_solver.reset()
@@ -132,7 +136,7 @@ class BiomechanicalTwin:
         visibility: np.ndarray | None = None,
     ) -> tuple[IKResult, InverseDynamicsResult]:
         """Retarget canonical 3D landmarks, estimate joint loads, and color indicator geoms."""
-        aligned_xyz = np.asarray(world_xyz, dtype=np.float64) @ self._align_rot.T
+        aligned_xyz = self.align_world_xyz(world_xyz)
         ik_res = self.ik_solver.solve(aligned_xyz, visibility=visibility)
         id_res = self.id_estimator.update(ik_res.qpos, timestamp_sec)
 

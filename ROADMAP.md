@@ -32,9 +32,9 @@ flowchart LR
 | **Phase 0 & Week 1** | `uv` Python 3.12 env + Live 3D Pose & Calibration | **Done** | `10/10` unit tests passing; `origin/main` synced at `7c76274` |
 | **Week 2** | MuJoCo Anatomical Twin, Differential IK & `mj_inverse` | **Done** | Merged to `main` (`eb77f98`); synthetic IK `0.13 mm`, `0.32 ms/frame` |
 | **Week 3** | TRSPD Clinical Dataset Ingestion & Physics Features | **Done** | Merged to `main` (`d34712e`); `19` subjects / `149` trials / `70,845` frames (`mean IK=37.79 mm`) |
-| **Week 4** | PyTorch TCN / Transformer & 3-Way Ablation | **Done (ready for push)** | `32/32` tests passing; best OOF Macro-F1 `0.5871` (`transformer + raw_xyz`), `Macro-AUROC 0.8183` (`tcn + raw_xyz`) |
-| **Week 5** | Closed-Loop Real-Time Integration | **Next** | End-to-end live loop at `>= 25–30 FPS` (`< 40 ms/frame`) |
-| **Week 6** | Robustness, Calibration & Testing Polish | Pending | Left/right arm support, occlusion gating, expanded test suite |
+| **Week 4** | PyTorch TCN / Transformer & 3-Way Ablation | **Done** | Merged to `main` (`b0a90b0`); best OOF Macro-F1 `0.5871` (`transformer + raw_xyz`), `Macro-AUROC 0.8183` (`tcn + raw_xyz`) |
+| **Week 5** | Closed-Loop Real-Time Integration | **Done (ready for visual test & push)** | `38/38` tests passing; webcam compute `19.69 ms` (`50.8 FPS`), total `32.56 ms` |
+| **Week 6** | Robustness, Calibration & Testing Polish | **Next** | Left/right arm support, occlusion gating, expanded test suite |
 | **Weeks 7–8** | Benchmarks, Demo Video & CV Packaging | Pending | Side-by-side demo recording, ablation README, final CV bullets |
 
 ---
@@ -68,11 +68,12 @@ flowchart LR
 - [x] Implement PyTorch causal **TCN** ([tcn.py](src/rehab_coach/models/tcn.py)), lightweight Pre-LN **Transformer** ([transformer.py](src/rehab_coach/models/transformer.py)), causal sliding-window dataset with GPU `TensorWindowBatcher` ([dataset.py](src/rehab_coach/models/dataset.py)), and pure-NumPy/SciPy metrics ([metrics.py](src/rehab_coach/models/metrics.py))
 - [x] Implement subject-disjoint cross-validation trainer, `bfloat16` AMP training loop, checkpointing, and unit tests ([trainer.py](src/rehab_coach/models/trainer.py), [train_model.py](scripts/train_model.py), [test_models.py](tests/test_models.py))
 - [x] Run full 2 × 3 ablation study on `group_kfold_5` ([run_ablation.py](scripts/run_ablation.py)), log Macro-F1 / Macro-AUROC / Stroke Any-Comp AUROC / latency, and export best checkpoint (`models/rehab_classifier_best.pth`)
-- [ ] User review & `git push -u origin feat/week4-temporal-models`
+- [x] User review & `git push -u origin feat/week4-temporal-models` (merged in `b0a90b0`)
 
 ### Week 5 — Closed-Loop Real-Time Integration
-- [ ] Connect live webcam -> One-Euro -> MuJoCo IK/`mj_inverse` -> sliding-window PyTorch inference -> live compensation alerts & coaching cues
-- [ ] Optimize threading/queueing to hit `>= 25–30 FPS` (`< 40 ms/frame`) end-to-end
+- [x] Connect live webcam -> One-Euro -> MuJoCo IK/`mj_inverse` -> sliding-window PyTorch inference -> hysteresis coaching cues & HUD ([inference.py](src/rehab_coach/app/inference.py), [coaching.py](src/rehab_coach/app/coaching.py), [hud.py](src/rehab_coach/app/hud.py), [run_coach.py](scripts/run_coach.py))
+- [x] Decouple webcam I/O via 1-slot threaded reader + per-stage latency profiler ([capture.py](src/rehab_coach/app/capture.py), [profiler.py](src/rehab_coach/app/profiler.py), [test_app_coach.py](tests/test_app_coach.py)): webcam `pose=17.33 ms`, `twin=1.32 ms`, `infer=1.04 ms`, `total=32.56 ms` (`30.7 FPS` steady-state); synthetic `712.3 FPS`
+- [ ] User interactive live-coach test & `git push -u origin feat/week5-realtime-coach`
 
 ### Week 6 — Robustness, Calibration & Testing Polish
 - [ ] Left/right active arm selection, occlusion/confidence gating, and camera angle/distance sensitivity checks
@@ -126,6 +127,10 @@ uv run python scripts/extract_trspd_features.py
 uv run python -u scripts/run_ablation.py
 uv run python scripts/train_model.py --model tcn --features raw_xyz --split group_kfold_5
 
+# Run Week-5 flagship closed-loop coach (webcam, video, .npz replay, or synthetic)
+uv run python scripts/run_coach.py --mode webcam
+uv run python scripts/run_coach.py --mode synthetic --no-display
+
 # Push feature branch to GitHub
-git push -u origin feat/week4-temporal-models
+git push -u origin feat/week5-realtime-coach
 ```

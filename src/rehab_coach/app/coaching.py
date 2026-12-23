@@ -1,0 +1,201 @@
+"""Anti-flicker hysteresis coaching state machine and clinical cue generator."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from rehab_coach.app.inference import PredictionResult
+from rehab_coach.data.trspd import TRSPD_CLASS_NAMES
+from rehab_coach.twin.dynamics import InverseDynamicsResult
+from rehab_coach.vision.landmarks import BiomechanicalMetrics
+
+
+@dataclass(slots=True)
+class CoachingState:
+    """Instantaneous smoothed prediction, alert state, cue text, and session metrics."""
+
+    smoothed_probs: np.ndarray
+    active_alert: str
+    severity: str  # "ok", "warn", or "alert"
+    cue_text: str
+    good_form_ratio: float
+    alert_counts: dict[str, int]
+
+
+class CoachingEngine:
+    """Debounces temporal predictions with hysteresis and emits actionable clinical cues."""
+
+    def __init__(
+        self,
+        class_names: tuple[str, ...] = TRSPD_CLASS_NAMES,
+        prob_ema_alpha: float = 0.25,
+        alert_prob_threshold: float = 0.45,
+        clear_prob_threshold: float = 0.30,
+        min_alert_frames: int = 6,
+        overload_warn_threshold: float = 0.90,
+    ) -> None:
+        if clear_prob_threshold > alert_prob_threshold:
+            raise ValueError("clear_prob_threshold must be <= alert_prob_threshold.")
+        self.class_names = tuple(class_names)
+        self.prob_ema_alpha = float(np.clip(prob_ema_alpha, 0.01, 1.0))
+        self.alert_prob_threshold = float(alert_prob_threshold)
+        self.clear_prob_threshold = float(clear_prob_threshold)
+        self.min_alert_frames = max(1, int(min_alert_frames))
+        self.overload_warn_threshold = float(overload_warn_threshold)
+
+        self._name_to_idx = {name: i for i, name in enumerate(self.class_names)}
+        self._smoothed = np.zeros(len(self.class_names), dtype=np.float32)
+        self._smoothed[0] = 1.0
+        self._has_obs = False
+
+        self._active_alert: str = "none"
+        self._candidate_name: str = "none"
+        self._candidate_streak: int = 0
+
+        self._calibrated_frames: int = 0
+        self._good_frames: int = 0
+        self._alert_counts: dict[str, int] = {
+            name: 0 for name in self.class_names[1:]
+        }
+        self._alert_counts["joint_load"] = 0
+        self._last_load_warn_active = False
+
+    def reset(self) -> None:
+        """Reset smoothing, hysteresis streaks, and session counters."""
+        self._smoothed.fill(0.0)
+        self._smoothed[0] = 1.0
+        self._has_obs = False
+        self._active_alert = "none"
+        self._candidate_name = "none"
+        self._candidate_streak = 0
+        self._calibrated_frames = 0
+        self._good_frames = 0
+        for key in self._alert_counts:
+            self._alert_counts[key] = 0
+        self._last_load_warn_active = False
+
+    def _build_compensation_cue(
+        self,
+        alert_name: str,
+        metrics: BiomechanicalMetrics | None,
+    ) -> str:
+        if alert_name == "lean_forward":
+            return "Sit upright - avoid leaning forward"
+        if alert_name == "trunk_rotation":
+            return "Keep chest facing forward - avoid twisting torso"
+        if alert_name == "shoulder_elevation":
+            if metrics is not None:
+                diff = metrics.left_shoulder_elevation_cm - metrics.right_shoulder_elevation_cm
+                if diff > 0.5:
+                    return "Relax your left shoulder down (avoid shrugging)"
+                if diff < -0.5:
+                    return "Relax your right shoulder down (avoid shrugging)"
+            return "Relax both shoulders down (avoid shrugging)"
+        return f"Adjust posture - reduce {alert_name.replace('_', ' ')}"
+
+    def update(
+        self,
+        prediction: PredictionResult,
+        metrics: BiomechanicalMetrics | None = None,
+        id_res: InverseDynamicsResult | None = None,
+        is_calibrated: bool = True,
+    ) -> CoachingState:
+        """Ingest one frame's prediction and physics state and return current coaching cues."""
+        raw = np.asarray(prediction.raw_probs, dtype=np.float32)
+        if not self._has_obs:
+            self._smoothed = raw.copy()
+            self._has_obs = True
+        else:
+            a = self.prob_ema_alpha
+            self._smoothed = (1.0 - a) * self._smoothed + a * raw
+
+        if not is_calibrated:
+            ratio = (
+                float(self._good_frames / self._calibrated_frames)
+                if self._calibrated_frames > 0
+                else 1.0
+            )
+            return CoachingState(
+                smoothed_probs=self._smoothed.copy(),
+                active_alert="none",
+                severity="ok",
+                cue_text="Hold neutral seated posture to calibrate...",
+                good_form_ratio=ratio,
+                alert_counts=dict(self._alert_counts),
+            )
+
+        self._calibrated_frames += 1
+
+        # Hysteresis state machine over compensatory classes (indices 1..C-1)
+        if self._active_alert in ("none", "joint_load"):
+            comp_probs = self._smoothed[1:]
+            cand_idx = 1 + int(np.argmax(comp_probs))
+            cand_name = self.class_names[cand_idx]
+            cand_prob = float(self._smoothed[cand_idx])
+
+            if cand_prob >= self.alert_prob_threshold:
+                if self._candidate_name == cand_name:
+                    self._candidate_streak += 1
+                else:
+                    self._candidate_name = cand_name
+                    self._candidate_streak = 1
+
+                if self._candidate_streak >= self.min_alert_frames:
+                    self._active_alert = cand_name
+                    self._alert_counts[cand_name] = self._alert_counts.get(cand_name, 0) + 1
+                    self._candidate_streak = 0
+                    self._last_load_warn_active = False
+            else:
+                self._candidate_name = "none"
+                self._candidate_streak = 0
+        else:
+            active_idx = self._name_to_idx.get(self._active_alert, 0)
+            if float(self._smoothed[active_idx]) < self.clear_prob_threshold:
+                self._active_alert = "none"
+                self._candidate_name = "none"
+                self._candidate_streak = 0
+
+        if self._active_alert not in ("none", "joint_load"):
+            display_alert = self._active_alert
+            severity = "alert"
+            cue_text = self._build_compensation_cue(display_alert, metrics)
+        elif id_res is not None and id_res.max_overload >= self.overload_warn_threshold:
+            peak_region = max(id_res.overload_by_region.items(), key=lambda kv: kv[1])[0]
+            display_alert = "joint_load"
+            severity = "warn"
+            cue_text = f"Form OK - watch peak {peak_region.replace('_', ' ')} load"
+            if not self._last_load_warn_active:
+                self._alert_counts["joint_load"] += 1
+                self._last_load_warn_active = True
+        else:
+            display_alert = "none"
+            severity = "ok"
+            cue_text = "Good form - maintain steady control"
+            self._good_frames += 1
+            self._last_load_warn_active = False
+
+        good_ratio = float(self._good_frames / max(self._calibrated_frames, 1))
+        return CoachingState(
+            smoothed_probs=self._smoothed.copy(),
+            active_alert=display_alert,
+            severity=severity,
+            cue_text=cue_text,
+            good_form_ratio=good_ratio,
+            alert_counts=dict(self._alert_counts),
+        )
+
+    def session_summary(self) -> dict[str, Any]:
+        """Return session-level coaching statistics for reporting and profiling."""
+        return {
+            "calibrated_frames": self._calibrated_frames,
+            "good_frames": self._good_frames,
+            "good_form_ratio": (
+                float(self._good_frames / self._calibrated_frames)
+                if self._calibrated_frames > 0
+                else 0.0
+            ),
+            "alert_counts": dict(self._alert_counts),
+        }

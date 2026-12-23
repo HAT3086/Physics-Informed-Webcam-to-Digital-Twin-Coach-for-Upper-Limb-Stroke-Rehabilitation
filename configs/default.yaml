@@ -60,3 +60,13 @@ train:
   label_smoothing: 0.05
   class_weight_power: 0.5
   seed: 42
+
+coach:
+  checkpoint_path: "models/rehab_classifier_best.pth"
+  device: "cpu"
+  prob_ema_alpha: 0.25
+  alert_prob_threshold: 0.45
+  clear_prob_threshold: 0.30
+  min_alert_frames: 6
+  overload_warn_threshold: 0.90
+  target_arm_sum_m: 1.08
