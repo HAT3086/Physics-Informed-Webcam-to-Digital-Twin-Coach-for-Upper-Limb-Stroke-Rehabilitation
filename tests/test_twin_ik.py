@@ -291,3 +291,64 @@ def test_arm_relaxes_smoothly_to_neutral_when_occluded() -> None:
     assert max(abs(b - a) for a, b in zip(el_hist, el_hist[1:])) < 20.0
     assert abs(sh_hist[-1]) < 2.0
     assert abs(el_hist[-1]) < 2.0
+
+
+def test_hands_behind_head_flapping_tracks_horizontal_flap_without_raising_forearm() -> None:
+    sh_l = np.array([0.0, 0.19, 0.48], dtype=np.float64)
+    head_back = np.array([-0.06, 0.03, 0.63], dtype=np.float64)
+
+    def _make_pose(el_l: np.ndarray, wr_l: np.ndarray) -> np.ndarray:
+        pts = np.zeros((9, 3), dtype=np.float64)
+        pts[IDX_NOSE] = [0.06, 0.0, 0.70]
+        pts[IDX_LEFT_HIP] = [0.0, 0.11, 0.0]
+        pts[IDX_RIGHT_HIP] = [0.0, -0.11, 0.0]
+        pts[IDX_LEFT_SHOULDER] = sh_l
+        pts[IDX_RIGHT_SHOULDER] = [sh_l[0], -sh_l[1], sh_l[2]]
+        pts[IDX_LEFT_ELBOW] = el_l
+        pts[IDX_RIGHT_ELBOW] = [el_l[0], -el_l[1], el_l[2]]
+        pts[IDX_LEFT_WRIST] = wr_l
+        pts[IDX_RIGHT_WRIST] = [wr_l[0], -wr_l[1], wr_l[2]]
+        return pts
+
+    frames: list[tuple[str, np.ndarray]] = []
+    # Phase 1: raise both arms via the side up behind the head
+    for k in range(20):
+        t = k / 19.0
+        er, pr = np.radians(-90.0 + 100.0 * t), np.radians(85.0)
+        u1 = np.array([np.cos(er) * np.cos(pr), np.cos(er) * np.sin(pr), np.sin(er)])
+        el_l = sh_l + 0.30 * u1
+        wr_tgt = (1.0 - t) * (el_l + np.array([0.0, 0.0, -0.25])) + t * head_back
+        v2 = wr_tgt - el_l
+        wr_l = el_l + 0.25 * (v2 / max(float(np.linalg.norm(v2)), 1e-6))
+        frames.append(("raise", _make_pose(el_l, wr_l)))
+
+    # Phase 2: flap elbows forward and back (85 -> 5 -> 85 -> 5 deg)
+    flap_phis = list(range(85, 0, -5)) + list(range(5, 90, 5)) + list(range(85, 0, -5))
+    for phi in flap_phis:
+        er, pr = np.radians(10.0), np.radians(phi)
+        u1 = np.array([np.cos(er) * np.cos(pr), np.cos(er) * np.sin(pr), np.sin(er)])
+        el_l = sh_l + 0.30 * u1
+        v2 = head_back - el_l
+        wr_l = el_l + 0.25 * (v2 / float(np.linalg.norm(v2)))
+        frames.append(("flap", _make_pose(el_l, wr_l)))
+
+    for wr_vis_flap, max_el_err_m, min_elb_deg in ((0.60, 0.035, 110.0), (0.20, 0.025, 60.0)):
+        twin = BiomechanicalTwin()
+        el_sid = mujoco.mj_name2id(twin.model, mujoco.mjtObj.mjOBJ_SITE, "site_left_elbow")
+        el_errs: list[float] = []
+        abds: list[float] = []
+        elbs: list[float] = []
+        for i, (phase, pts) in enumerate(frames):
+            vis = np.ones(9, dtype=np.float64)
+            if phase == "flap":
+                vis[IDX_LEFT_WRIST] = wr_vis_flap
+                vis[IDX_RIGHT_WRIST] = wr_vis_flap
+            ik_res, _ = twin.step(pts, (i + 1) / 30.0, visibility=vis)
+            if phase == "flap":
+                el_errs.append(float(np.linalg.norm(twin.data.site_xpos[el_sid] - pts[IDX_LEFT_ELBOW])))
+                abds.append(float(np.degrees(ik_res.qpos[_JNT["left_shoulder_abduction"]])))
+                elbs.append(float(np.degrees(ik_res.qpos[_JNT["left_elbow_flexion"]])))
+
+        assert float(np.mean(el_errs)) < max_el_err_m
+        assert max(abds) < 95.0
+        assert min(elbs) > min_elb_deg

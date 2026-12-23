@@ -226,3 +226,51 @@ def test_extract_upper_body_presence_out_of_frame_and_duplicate_wrist() -> None:
     _, _, vis_clasp, _ = out_clasp
     assert vis_clasp[IDX_LEFT_WRIST] >= 0.85
     assert vis_clasp[IDX_RIGHT_WRIST] >= 0.85
+
+
+def test_hands_behind_head_in_frame_self_occlusion_rescued_and_not_suppressed() -> None:
+    # Knitted hands behind head: both elbows clearly visible, wrists close inside frame,
+    # low raw visibility (head occludes wrists), high presence, valid ~0.25m forearm length.
+    res_behind = _mock_mp_result(
+        image_xy_map={
+            "left_elbow": (0.72, 0.30),
+            "right_elbow": (0.28, 0.30),
+            "left_wrist": (0.52, 0.22),
+            "right_wrist": (0.48, 0.22),
+        },
+        world_xyz_map={
+            "left_elbow": (0.30, -0.52, -0.02),
+            "right_elbow": (-0.30, -0.52, -0.02),
+            "left_wrist": (0.06, -0.62, 0.05),
+            "right_wrist": (-0.06, -0.62, 0.05),
+        },
+        vis_map={"left_elbow": 0.95, "right_elbow": 0.95, "left_wrist": 0.12, "right_wrist": 0.12},
+        pres_map={"left_elbow": 0.95, "right_elbow": 0.95, "left_wrist": 0.92, "right_wrist": 0.92},
+    )
+    out_behind = extract_upper_body_arrays(res_behind)
+    assert out_behind is not None
+    _, _, vis_behind, _ = out_behind
+    assert vis_behind[IDX_LEFT_WRIST] >= 0.55
+    assert vis_behind[IDX_RIGHT_WRIST] >= 0.55
+
+    # Off-frame wrist must NOT be rescued even with high presence
+    res_oof = _mock_mp_result(
+        image_xy_map={"left_wrist": (0.65, 1.10)},
+        vis_map={"left_elbow": 0.95, "left_wrist": 0.10},
+        pres_map={"left_elbow": 0.95, "left_wrist": 0.95},
+    )
+    out_oof = extract_upper_body_arrays(res_oof)
+    assert out_oof is not None
+    _, _, vis_oof, _ = out_oof
+    assert vis_oof[IDX_LEFT_WRIST] == pytest.approx(0.0)
+
+    # Unrealistically stretched forearm (0.80m) must NOT be rescued
+    res_long = _mock_mp_result(
+        world_xyz_map={"left_elbow": (0.20, -0.20, 0.0), "left_wrist": (0.20, 0.60, 0.0)},
+        vis_map={"left_elbow": 0.95, "left_wrist": 0.10},
+        pres_map={"left_elbow": 0.95, "left_wrist": 0.95},
+    )
+    out_long = extract_upper_body_arrays(res_long)
+    assert out_long is not None
+    _, _, vis_long, _ = out_long
+    assert vis_long[IDX_LEFT_WRIST] == pytest.approx(0.10)

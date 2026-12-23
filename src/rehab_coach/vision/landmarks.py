@@ -149,6 +149,41 @@ def compute_in_frame_confidence(
     return np.clip(1.0 - overflow / float(outer_margin), 0.0, 1.0)
 
 
+def rescue_in_frame_self_occluded_wrists(
+    world_xyz: np.ndarray,
+    image_xy: np.ndarray,
+    raw_pres: np.ndarray,
+    visibility: np.ndarray,
+    in_frame: np.ndarray | None = None,
+    min_elbow_vis: float = 0.60,
+    min_wrist_presence: float = 0.65,
+    min_in_frame: float = 0.90,
+    min_forearm_m: float = 0.10,
+    max_forearm_m: float = 0.45,
+    rescue_scale: float = 0.68,
+    max_rescue_vis: float = 0.65,
+) -> np.ndarray:
+    """Restore moderate confidence for in-frame wrists occluded behind the head/body."""
+    out = np.asarray(visibility, dtype=np.float64).copy()
+    frame_conf = compute_in_frame_confidence(image_xy) if in_frame is None else np.asarray(in_frame, dtype=np.float64)
+    pres = np.asarray(raw_pres, dtype=np.float64)
+
+    for el_idx, wr_idx in (
+        (IDX_LEFT_ELBOW, IDX_LEFT_WRIST),
+        (IDX_RIGHT_ELBOW, IDX_RIGHT_WRIST),
+    ):
+        forearm_len = float(np.linalg.norm(world_xyz[wr_idx] - world_xyz[el_idx]))
+        if (
+            out[el_idx] >= min_elbow_vis
+            and frame_conf[wr_idx] >= min_in_frame
+            and pres[wr_idx] >= min_wrist_presence
+            and min_forearm_m <= forearm_len <= max_forearm_m
+        ):
+            rescued = min(max_rescue_vis, rescue_scale * float(pres[wr_idx]) * float(frame_conf[wr_idx]))
+            out[wr_idx] = max(out[wr_idx], rescued)
+    return out
+
+
 def suppress_duplicate_midline_wrist(
     world_xyz: np.ndarray,
     image_xy: np.ndarray,
@@ -165,7 +200,11 @@ def suppress_duplicate_midline_wrist(
     if dist_2d < max_2d_dist or dist_3d < max_3d_dist_m:
         l_min = float(min(out[IDX_LEFT_ELBOW], out[IDX_LEFT_WRIST]))
         r_min = float(min(out[IDX_RIGHT_ELBOW], out[IDX_RIGHT_WRIST]))
-        if l_min >= both_visible_threshold and r_min >= both_visible_threshold:
+        both_elbows_visible = (
+            out[IDX_LEFT_ELBOW] >= both_visible_threshold
+            and out[IDX_RIGHT_ELBOW] >= both_visible_threshold
+        )
+        if (l_min >= both_visible_threshold and r_min >= both_visible_threshold) or both_elbows_visible:
             return out
 
         l_mean = 0.5 * float(out[IDX_LEFT_ELBOW] + out[IDX_LEFT_WRIST])
@@ -221,6 +260,13 @@ def extract_upper_body_arrays(
 
     in_frame = compute_in_frame_confidence(image_xy)
     visibility = np.clip(np.minimum(raw_vis, raw_pres) * in_frame, 0.0, 1.0)
+    visibility = rescue_in_frame_self_occluded_wrists(
+        world_xyz,
+        image_xy,
+        raw_pres,
+        visibility,
+        in_frame=in_frame,
+    )
     visibility = suppress_duplicate_midline_wrist(world_xyz, image_xy, visibility)
 
     is_reliable = bool(np.all(visibility[list(_CORE_RELIABILITY_ROWS)] >= min_visibility))

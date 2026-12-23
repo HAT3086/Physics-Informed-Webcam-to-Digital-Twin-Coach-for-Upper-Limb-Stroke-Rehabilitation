@@ -68,6 +68,7 @@ class TwinConfig:
     ik_min_visibility: float = 0.45
     ik_full_visibility: float = 0.75
     ik_occluded_decay: float = 0.85
+    ik_wrist_occluded_decay: float = 0.985
     qpos_min_cutoff: float = 3.5
     qpos_beta: float = 0.8
     qvel_min_cutoff: float = 3.0

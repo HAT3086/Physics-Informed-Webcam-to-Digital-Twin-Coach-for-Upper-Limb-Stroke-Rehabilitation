@@ -86,6 +86,7 @@ class BiomechanicalTwin:
             min_visibility=self.cfg.ik_min_visibility,
             full_visibility=self.cfg.ik_full_visibility,
             occluded_decay=self.cfg.ik_occluded_decay,
+            wrist_occluded_decay=self.cfg.ik_wrist_occluded_decay,
         )
         self.id_estimator = OnlineInverseDynamicsEstimator(
             self.model,
