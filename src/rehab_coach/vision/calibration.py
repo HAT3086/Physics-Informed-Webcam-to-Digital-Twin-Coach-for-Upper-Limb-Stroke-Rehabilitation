@@ -7,6 +7,12 @@ from dataclasses import dataclass
 import numpy as np
 
 from rehab_coach.vision.landmarks import (
+    IDX_LEFT_ELBOW,
+    IDX_LEFT_SHOULDER,
+    IDX_LEFT_WRIST,
+    IDX_RIGHT_ELBOW,
+    IDX_RIGHT_SHOULDER,
+    IDX_RIGHT_WRIST,
     RawPostureGeometry,
     UpperBodyPoseFrame,
     extract_raw_posture_geometry,
@@ -49,6 +55,7 @@ class NeutralCalibrator:
 
         self._start_time_sec: float | None = None
         self._samples: list[RawPostureGeometry] = []
+        self._vis_samples: list[np.ndarray] = []
         self._baseline: CalibrationBaseline | None = None
 
     @property
@@ -65,6 +72,7 @@ class NeutralCalibrator:
         """Clear collected samples and baseline."""
         self._start_time_sec = None
         self._samples.clear()
+        self._vis_samples.clear()
         self._baseline = None
 
     def start(self, timestamp_sec: float) -> None:
@@ -93,6 +101,7 @@ class NeutralCalibrator:
 
         if frame.is_reliable:
             self._samples.append(extract_raw_posture_geometry(frame.world_xyz))
+            self._vis_samples.append(np.asarray(frame.visibility, dtype=np.float64).copy())
 
         elapsed = frame.timestamp_sec - self._start_time_sec
         if elapsed >= self.duration_sec and len(self._samples) >= self.min_frames:
@@ -100,7 +109,44 @@ class NeutralCalibrator:
             return True
         return False
 
+    def _filtered_segment_median(
+        self,
+        attr: str,
+        idx_a: int,
+        idx_b: int,
+        min_vis: float = 0.5,
+    ) -> float | None:
+        vals = [
+            float(getattr(sample, attr))
+            for sample, vis in zip(self._samples, self._vis_samples)
+            if vis[idx_a] >= min_vis and vis[idx_b] >= min_vis
+        ]
+        if not vals:
+            return None
+        return float(np.median(vals))
+
     def _finalize_baseline(self) -> CalibrationBaseline:
+        l_uarm = self._filtered_segment_median("left_upper_arm_m", IDX_LEFT_SHOULDER, IDX_LEFT_ELBOW)
+        r_uarm = self._filtered_segment_median("right_upper_arm_m", IDX_RIGHT_SHOULDER, IDX_RIGHT_ELBOW)
+        if l_uarm is None and r_uarm is None:
+            l_uarm = r_uarm = 0.30
+        elif l_uarm is None:
+            l_uarm = r_uarm
+        elif r_uarm is None:
+            r_uarm = l_uarm
+
+        l_farm = self._filtered_segment_median("left_forearm_m", IDX_LEFT_ELBOW, IDX_LEFT_WRIST)
+        r_farm = self._filtered_segment_median("right_forearm_m", IDX_RIGHT_ELBOW, IDX_RIGHT_WRIST)
+        if l_farm is None and r_farm is None:
+            l_farm = r_farm = 0.25
+        elif l_farm is None:
+            l_farm = r_farm
+        elif r_farm is None:
+            r_farm = l_farm
+
+        assert l_uarm is not None and r_uarm is not None
+        assert l_farm is not None and r_farm is not None
+
         return CalibrationBaseline(
             neutral_trunk_forward_deg=_circular_median_deg(
                 [s.trunk_forward_deg for s in self._samples]
@@ -118,9 +164,9 @@ class NeutralCalibrator:
                 np.median([s.right_shoulder_proj_m for s in self._samples])
             ),
             torso_length_m=float(np.median([s.torso_length_m for s in self._samples])),
-            left_upper_arm_m=float(np.median([s.left_upper_arm_m for s in self._samples])),
-            right_upper_arm_m=float(np.median([s.right_upper_arm_m for s in self._samples])),
-            left_forearm_m=float(np.median([s.left_forearm_m for s in self._samples])),
-            right_forearm_m=float(np.median([s.right_forearm_m for s in self._samples])),
+            left_upper_arm_m=l_uarm,
+            right_upper_arm_m=r_uarm,
+            left_forearm_m=l_farm,
+            right_forearm_m=r_farm,
             shoulder_width_m=float(np.median([s.shoulder_width_m for s in self._samples])),
         )

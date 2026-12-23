@@ -36,16 +36,11 @@ IDX_RIGHT_WRIST = _NAME_TO_ROW["right_wrist"]
 IDX_LEFT_HIP = _NAME_TO_ROW["left_hip"]
 IDX_RIGHT_HIP = _NAME_TO_ROW["right_hip"]
 
-# Core joints required for reliable upper-limb + trunk biomechanics (excludes nose).
+# Shoulders must be visible for reliable desk-seated trunk calibration;
+# individual arm segments are gated independently via per-joint visibility.
 _CORE_RELIABILITY_ROWS: tuple[int, ...] = (
     IDX_LEFT_SHOULDER,
     IDX_RIGHT_SHOULDER,
-    IDX_LEFT_ELBOW,
-    IDX_RIGHT_ELBOW,
-    IDX_LEFT_WRIST,
-    IDX_RIGHT_WRIST,
-    IDX_LEFT_HIP,
-    IDX_RIGHT_HIP,
 )
 
 UPPER_BODY_EDGES: tuple[tuple[int, int], ...] = (
@@ -125,6 +120,110 @@ def mp_world_to_canonical(world_mp: np.ndarray) -> np.ndarray:
     return canonical
 
 
+def _landmark_score(
+    image_lm: Any,
+    world_lm: Any,
+    attr: str,
+    default: float = 1.0,
+) -> float:
+    val = getattr(image_lm, attr, None)
+    if val is None:
+        val = getattr(world_lm, attr, None)
+    if val is None:
+        return float(default)
+    return float(np.clip(float(val), 0.0, 1.0))
+
+
+def compute_in_frame_confidence(
+    image_xy: np.ndarray,
+    outer_margin: float = 0.04,
+) -> np.ndarray:
+    """Return 1.0 inside ``[0, 1]^2`` inclusive, ramping linearly to 0.0 at ``outer_margin`` outside."""
+    pts = np.asarray(image_xy, dtype=np.float64)
+    if outer_margin <= 0.0:
+        in_bounds = np.all((pts >= 0.0) & (pts <= 1.0), axis=-1)
+        return in_bounds.astype(np.float64)
+    dx = np.maximum(0.0, np.maximum(-pts[..., 0], pts[..., 0] - 1.0))
+    dy = np.maximum(0.0, np.maximum(-pts[..., 1], pts[..., 1] - 1.0))
+    overflow = np.maximum(dx, dy)
+    return np.clip(1.0 - overflow / float(outer_margin), 0.0, 1.0)
+
+
+def rescue_in_frame_self_occluded_wrists(
+    world_xyz: np.ndarray,
+    image_xy: np.ndarray,
+    raw_pres: np.ndarray,
+    visibility: np.ndarray,
+    in_frame: np.ndarray | None = None,
+    min_elbow_vis: float = 0.60,
+    min_wrist_presence: float = 0.65,
+    min_in_frame: float = 0.90,
+    min_forearm_m: float = 0.10,
+    max_forearm_m: float = 0.45,
+    rescue_scale: float = 0.68,
+    max_rescue_vis: float = 0.65,
+) -> np.ndarray:
+    """Restore moderate confidence for in-frame wrists occluded behind the head/body."""
+    out = np.asarray(visibility, dtype=np.float64).copy()
+    frame_conf = compute_in_frame_confidence(image_xy) if in_frame is None else np.asarray(in_frame, dtype=np.float64)
+    pres = np.asarray(raw_pres, dtype=np.float64)
+
+    for el_idx, wr_idx in (
+        (IDX_LEFT_ELBOW, IDX_LEFT_WRIST),
+        (IDX_RIGHT_ELBOW, IDX_RIGHT_WRIST),
+    ):
+        forearm_len = float(np.linalg.norm(world_xyz[wr_idx] - world_xyz[el_idx]))
+        if (
+            out[el_idx] >= min_elbow_vis
+            and frame_conf[wr_idx] >= min_in_frame
+            and pres[wr_idx] >= min_wrist_presence
+            and min_forearm_m <= forearm_len <= max_forearm_m
+        ):
+            rescued = min(max_rescue_vis, rescue_scale * float(pres[wr_idx]) * float(frame_conf[wr_idx]))
+            out[wr_idx] = max(out[wr_idx], rescued)
+    return out
+
+
+def suppress_duplicate_midline_wrist(
+    world_xyz: np.ndarray,
+    image_xy: np.ndarray,
+    visibility: np.ndarray,
+    max_2d_dist: float = 0.075,
+    max_3d_dist_m: float = 0.11,
+    both_visible_threshold: float = 0.70,
+    arm_conf_margin: float = 0.12,
+) -> np.ndarray:
+    """Zero out a lower-confidence wrist when BlazePose collapses both wrists together."""
+    out = np.asarray(visibility, dtype=np.float64).copy()
+    dist_2d = float(np.linalg.norm(image_xy[IDX_LEFT_WRIST] - image_xy[IDX_RIGHT_WRIST]))
+    dist_3d = float(np.linalg.norm(world_xyz[IDX_LEFT_WRIST] - world_xyz[IDX_RIGHT_WRIST]))
+    if dist_2d < max_2d_dist or dist_3d < max_3d_dist_m:
+        l_min = float(min(out[IDX_LEFT_ELBOW], out[IDX_LEFT_WRIST]))
+        r_min = float(min(out[IDX_RIGHT_ELBOW], out[IDX_RIGHT_WRIST]))
+        both_elbows_visible = (
+            out[IDX_LEFT_ELBOW] >= both_visible_threshold
+            and out[IDX_RIGHT_ELBOW] >= both_visible_threshold
+        )
+        if (l_min >= both_visible_threshold and r_min >= both_visible_threshold) or both_elbows_visible:
+            return out
+
+        l_mean = 0.5 * float(out[IDX_LEFT_ELBOW] + out[IDX_LEFT_WRIST])
+        r_mean = 0.5 * float(out[IDX_RIGHT_ELBOW] + out[IDX_RIGHT_WRIST])
+        if r_mean >= l_mean + arm_conf_margin or (
+            r_min >= l_min + arm_conf_margin and out[IDX_RIGHT_WRIST] >= out[IDX_LEFT_WRIST]
+        ):
+            out[IDX_LEFT_WRIST] = 0.0
+            if out[IDX_LEFT_ELBOW] < 0.55:
+                out[IDX_LEFT_ELBOW] = 0.0
+        elif l_mean >= r_mean + arm_conf_margin or (
+            l_min >= r_min + arm_conf_margin and out[IDX_LEFT_WRIST] >= out[IDX_RIGHT_WRIST]
+        ):
+            out[IDX_RIGHT_WRIST] = 0.0
+            if out[IDX_RIGHT_ELBOW] < 0.55:
+                out[IDX_RIGHT_ELBOW] = 0.0
+    return out
+
+
 def extract_upper_body_arrays(
     detection_result: Any,
     min_visibility: float = 0.5,
@@ -146,17 +245,29 @@ def extract_upper_body_arrays(
         [[image_lms[idx].x, image_lms[idx].y] for idx in _MEDIAPIPE_IDS],
         dtype=np.float64,
     )
-    visibility = np.array(
-        [
-            float(getattr(image_lms[idx], "visibility", getattr(world_lms[idx], "visibility", 1.0)) or 0.0)
-            for idx in _MEDIAPIPE_IDS
-        ],
+    raw_vis = np.array(
+        [_landmark_score(image_lms[idx], world_lms[idx], "visibility", 1.0) for idx in _MEDIAPIPE_IDS],
+        dtype=np.float64,
+    )
+    raw_pres = np.array(
+        [_landmark_score(image_lms[idx], world_lms[idx], "presence", 1.0) for idx in _MEDIAPIPE_IDS],
         dtype=np.float64,
     )
 
     world_xyz = mp_world_to_canonical(raw_world)
     pelvis_mid = 0.5 * (world_xyz[IDX_LEFT_HIP] + world_xyz[IDX_RIGHT_HIP])
     world_xyz = world_xyz - pelvis_mid
+
+    in_frame = compute_in_frame_confidence(image_xy)
+    visibility = np.clip(np.minimum(raw_vis, raw_pres) * in_frame, 0.0, 1.0)
+    visibility = rescue_in_frame_self_occluded_wrists(
+        world_xyz,
+        image_xy,
+        raw_pres,
+        visibility,
+        in_frame=in_frame,
+    )
+    visibility = suppress_duplicate_midline_wrist(world_xyz, image_xy, visibility)
 
     is_reliable = bool(np.all(visibility[list(_CORE_RELIABILITY_ROWS)] >= min_visibility))
     return world_xyz, image_xy, visibility, is_reliable

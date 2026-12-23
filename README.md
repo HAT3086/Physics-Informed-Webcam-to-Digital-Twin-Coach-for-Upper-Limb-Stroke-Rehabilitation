@@ -15,8 +15,8 @@ Real-time upper-limb stroke rehabilitation assessment coupling **3D pose estimat
 3. **Clinical Data & Temporal AI Research Core (`src/rehab_coach/data/`, `src/rehab_coach/models/`)**
    - Ingests the **Toronto Rehab Stroke Pose Dataset (TRSPD)** (19 subjects, 149 trials, 70,845 frames), generates subject-disjoint GroupKFold and LOSO split manifests, and caches offline MuJoCo IK + `mj_inverse` physics features (`world_xyz`, `qpos`, `qvel`, `qacc`, `qfrc_inverse`, `region_overloads`).
    - Trains and benchmarks causal PyTorch **TCN** and lightweight **Temporal Transformer** classifiers across `raw_xyz`, `ik_kinematics`, and `physics_informed` feature representations under zero-leakage cross-subject validation.
-4. **Closed-Loop Coaching & Profiling (`Weeks 5–8`)**
-   - Live side-by-side webcam HUD + MuJoCo joint-load visualization, latency profiling, and multi-subject robustness evaluation.
+4. **Closed-Loop Real-Time Coach (`src/rehab_coach/app/`, `scripts/run_coach.py`)**
+   - Connects threaded webcam capture, MediaPipe 3D pose + One-Euro + 2s calibration, MuJoCo Differential IK/`mj_inverse`, causal sliding-window PyTorch inference, anti-flicker hysteresis coaching cues, and per-stage latency profiling alongside the live MuJoCo joint-load viewer.
 
 ---
 
@@ -108,6 +108,21 @@ Verified `group_kfold_5` (25 epochs, CUDA RTX 4060) results:
 | `transformer` | `raw_xyz` | 27 | 69,508 | **0.5871** | 0.7939 | 0.6118 | **0.77 / 0.47** |
 | `transformer` | `ik_kinematics` | 26 | 69,444 | 0.5545 | 0.7651 | 0.6043 | 0.79 / 0.51 |
 | `transformer` | `physics_informed` | 39 | 70,276 | 0.5462 | 0.7418 | 0.5489 | 0.78 / 0.49 |
+
+---
+
+## Usage (Week 5: Flagship Closed-Loop Real-Time Coach)
+
+Run the full live pipeline (threaded webcam + MediaPipe 3D pose + MuJoCo twin + sliding-window Transformer + coaching HUD):
+
+```powershell
+# Live webcam + MuJoCo 3D viewer + coaching HUD
+uv run python scripts/run_coach.py --mode webcam
+
+# Optional flags: --no-twin, --record outputs/session.npz, --save-profile outputs/profile.json
+uv run python scripts/run_coach.py --mode synthetic --no-display
+uv run python scripts/run_coach.py --mode replay --input outputs/sample_reach.npz
+```
 
 ---
 

@@ -83,6 +83,10 @@ class BiomechanicalTwin:
             posture_weight=self.cfg.ik_posture_weight,
             shoulder_rot_weight=self.cfg.ik_shoulder_rot_weight,
             temporal_weight=self.cfg.ik_temporal_weight,
+            min_visibility=self.cfg.ik_min_visibility,
+            full_visibility=self.cfg.ik_full_visibility,
+            occluded_decay=self.cfg.ik_occluded_decay,
+            wrist_occluded_decay=self.cfg.ik_wrist_occluded_decay,
         )
         self.id_estimator = OnlineInverseDynamicsEstimator(
             self.model,
@@ -113,6 +117,10 @@ class BiomechanicalTwin:
         """Reset baseline posture alignment rotation to identity."""
         self._align_rot = np.eye(3, dtype=np.float64)
 
+    def align_world_xyz(self, world_xyz: np.ndarray) -> np.ndarray:
+        """Rotate pelvis-centered canonical landmarks into the calibrated upright frame."""
+        return np.asarray(world_xyz, dtype=np.float64) @ self._align_rot.T
+
     def reset(self) -> None:
         """Reset solver/filter state and return the twin to neutral pose."""
         self.ik_solver.reset()
@@ -132,7 +140,7 @@ class BiomechanicalTwin:
         visibility: np.ndarray | None = None,
     ) -> tuple[IKResult, InverseDynamicsResult]:
         """Retarget canonical 3D landmarks, estimate joint loads, and color indicator geoms."""
-        aligned_xyz = np.asarray(world_xyz, dtype=np.float64) @ self._align_rot.T
+        aligned_xyz = self.align_world_xyz(world_xyz)
         ik_res = self.ik_solver.solve(aligned_xyz, visibility=visibility)
         id_res = self.id_estimator.update(ik_res.qpos, timestamp_sec)
 

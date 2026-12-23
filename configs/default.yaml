@@ -36,6 +36,10 @@ twin:
   ik_posture_weight: 0.02
   ik_shoulder_rot_weight: 0.08
   ik_temporal_weight: 0.015
+  ik_min_visibility: 0.45
+  ik_full_visibility: 0.75
+  ik_occluded_decay: 0.85
+  ik_wrist_occluded_decay: 0.985
   qpos_min_cutoff: 3.5
   qpos_beta: 0.8
   qvel_min_cutoff: 3.0
@@ -60,3 +64,13 @@ train:
   label_smoothing: 0.05
   class_weight_power: 0.5
   seed: 42
+
+coach:
+  checkpoint_path: "models/rehab_classifier_best.pth"
+  device: "cpu"
+  prob_ema_alpha: 0.25
+  alert_prob_threshold: 0.45
+  clear_prob_threshold: 0.30
+  min_alert_frames: 6
+  overload_warn_threshold: 0.90
+  target_arm_sum_m: 1.08

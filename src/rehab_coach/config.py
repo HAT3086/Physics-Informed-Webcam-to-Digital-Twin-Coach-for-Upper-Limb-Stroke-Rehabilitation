@@ -65,6 +65,10 @@ class TwinConfig:
     ik_posture_weight: float = 0.02
     ik_shoulder_rot_weight: float = 0.08
     ik_temporal_weight: float = 0.015
+    ik_min_visibility: float = 0.45
+    ik_full_visibility: float = 0.75
+    ik_occluded_decay: float = 0.85
+    ik_wrist_occluded_decay: float = 0.985
     qpos_min_cutoff: float = 3.5
     qpos_beta: float = 0.8
     qvel_min_cutoff: float = 3.0
@@ -91,6 +95,18 @@ class TrainConfig:
 
 
 @dataclass(slots=True)
+class CoachConfig:
+    checkpoint_path: str = "models/rehab_classifier_best.pth"
+    device: str = "cpu"
+    prob_ema_alpha: float = 0.25
+    alert_prob_threshold: float = 0.45
+    clear_prob_threshold: float = 0.30
+    min_alert_frames: int = 6
+    overload_warn_threshold: float = 0.90
+    target_arm_sum_m: float = 1.08
+
+
+@dataclass(slots=True)
 class AppConfig:
     camera: CameraConfig
     pose: PoseConfig
@@ -99,6 +115,7 @@ class AppConfig:
     thresholds: ThresholdConfig
     twin: TwinConfig = field(default_factory=TwinConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
+    coach: CoachConfig = field(default_factory=CoachConfig)
 
 
 def _build_section(cls: type[Any], raw: dict[str, Any] | None) -> Any:
@@ -125,4 +142,5 @@ def load_config(path: str | Path) -> AppConfig:
         thresholds=_build_section(ThresholdConfig, data.get("thresholds")),
         twin=_build_twin_config(data.get("twin")),
         train=_build_section(TrainConfig, data.get("train")),
+        coach=_build_section(CoachConfig, data.get("coach")),
     )

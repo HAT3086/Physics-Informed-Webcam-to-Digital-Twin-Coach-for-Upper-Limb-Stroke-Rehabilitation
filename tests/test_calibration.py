@@ -7,10 +7,14 @@ import pytest
 
 from rehab_coach.vision.calibration import NeutralCalibrator
 from rehab_coach.vision.landmarks import (
+    IDX_LEFT_ELBOW,
     IDX_LEFT_HIP,
     IDX_LEFT_SHOULDER,
+    IDX_LEFT_WRIST,
+    IDX_RIGHT_ELBOW,
     IDX_RIGHT_HIP,
     IDX_RIGHT_SHOULDER,
+    IDX_RIGHT_WRIST,
     UpperBodyPoseFrame,
     compute_biomechanical_metrics,
 )
@@ -64,3 +68,33 @@ def test_calibrator_removes_resting_posture_offset() -> None:
     # User leans 12 deg further forward (20 deg total) -> +12 deg delta.
     leaning = compute_biomechanical_metrics(_pose_with_slouch(20.0, 1.1).world_xyz, baseline=cal.baseline)
     assert leaning.trunk_forward_lean_deg == pytest.approx(12.0, abs=1e-5)
+
+
+def test_calibrator_handles_offscreen_resting_arm_without_corrupting_lengths() -> None:
+    cal = NeutralCalibrator(duration_sec=0.5, min_frames=5)
+    for i in range(6):
+        pts = np.zeros((9, 3), dtype=np.float64)
+        pts[IDX_LEFT_HIP] = [0.0, 0.12, 0.0]
+        pts[IDX_RIGHT_HIP] = [0.0, -0.12, 0.0]
+        pts[IDX_LEFT_SHOULDER] = [0.0, 0.20, 0.50]
+        pts[IDX_RIGHT_SHOULDER] = [0.0, -0.20, 0.50]
+        pts[IDX_LEFT_ELBOW] = [0.0, 0.20, 0.20]
+        pts[IDX_RIGHT_ELBOW] = [0.0, -0.20, 0.20]
+        pts[IDX_RIGHT_WRIST] = [0.0, -0.20, -0.05]  # 0.25 m forearm
+        pts[IDX_LEFT_WRIST] = [10.0, 0.20, 0.20]    # corrupted 10 m off-screen wrist
+
+        vis = np.ones(9, dtype=np.float64)
+        vis[IDX_LEFT_WRIST] = 0.0
+        cal.update(
+            UpperBodyPoseFrame(
+                timestamp_sec=i * 0.1,
+                world_xyz=pts,
+                image_xy=np.zeros((9, 2), dtype=np.float64),
+                visibility=vis,
+                is_reliable=True,
+            )
+        )
+
+    assert cal.is_calibrated and cal.baseline is not None
+    assert cal.baseline.left_forearm_m == pytest.approx(cal.baseline.right_forearm_m, abs=1e-6)
+    assert cal.baseline.left_forearm_m == pytest.approx(0.25, abs=1e-6)
