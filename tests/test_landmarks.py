@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -15,7 +17,9 @@ from rehab_coach.vision.landmarks import (
     IDX_RIGHT_HIP,
     IDX_RIGHT_SHOULDER,
     IDX_RIGHT_WRIST,
+    UPPER_BODY_INDICES,
     compute_biomechanical_metrics,
+    extract_upper_body_arrays,
     mp_world_to_canonical,
 )
 
@@ -129,3 +133,96 @@ def test_axial_trunk_rotation_and_shoulder_hike() -> None:
     m_hike = compute_biomechanical_metrics(hiked, baseline=cal.baseline)
     assert m_hike.right_shoulder_elevation_cm == pytest.approx(4.0, abs=1e-4)
     assert m_hike.left_shoulder_elevation_cm == pytest.approx(0.0, abs=1e-4)
+
+
+def _mock_mp_result(
+    image_xy_map: dict[str, tuple[float, float]] | None = None,
+    world_xyz_map: dict[str, tuple[float, float, float]] | None = None,
+    vis_map: dict[str, float] | None = None,
+    pres_map: dict[str, float] | None = None,
+) -> SimpleNamespace:
+    img_lms = [SimpleNamespace(x=0.5, y=0.5, z=0.0, visibility=0.95, presence=0.95) for _ in range(33)]
+    wld_lms = [SimpleNamespace(x=0.0, y=0.0, z=0.0, visibility=0.95, presence=0.95) for _ in range(33)]
+
+    defaults_wld = {
+        "nose": (0.0, -0.70, -0.05),
+        "left_shoulder": (0.20, -0.50, 0.0),
+        "right_shoulder": (-0.20, -0.50, 0.0),
+        "left_elbow": (0.20, -0.20, 0.0),
+        "right_elbow": (-0.20, -0.20, 0.0),
+        "left_wrist": (0.20, 0.05, 0.0),
+        "right_wrist": (-0.20, 0.05, 0.0),
+        "left_hip": (0.12, 0.0, 0.0),
+        "right_hip": (-0.12, 0.0, 0.0),
+    }
+    defaults_img = {
+        "nose": (0.50, 0.20),
+        "left_shoulder": (0.62, 0.35),
+        "right_shoulder": (0.38, 0.35),
+        "left_elbow": (0.65, 0.52),
+        "right_elbow": (0.35, 0.52),
+        "left_wrist": (0.65, 0.68),
+        "right_wrist": (0.35, 0.68),
+        "left_hip": (0.58, 0.72),
+        "right_hip": (0.42, 0.72),
+    }
+    for name, idx in UPPER_BODY_INDICES.items():
+        wx, wy, wz = (world_xyz_map or {}).get(name, defaults_wld[name])
+        ix, iy = (image_xy_map or {}).get(name, defaults_img[name])
+        v = (vis_map or {}).get(name, 0.95)
+        p = (pres_map or {}).get(name, 0.95)
+        img_lms[idx] = SimpleNamespace(x=ix, y=iy, z=0.0, visibility=v, presence=p)
+        wld_lms[idx] = SimpleNamespace(x=wx, y=wy, z=wz, visibility=v, presence=p)
+    return SimpleNamespace(pose_landmarks=[img_lms], pose_world_landmarks=[wld_lms])
+
+
+def test_extract_upper_body_presence_out_of_frame_and_duplicate_wrist() -> None:
+    # (a) Off-frame image_xy zeroes effective visibility despite high raw visibility/presence
+    res_oof = _mock_mp_result(
+        image_xy_map={"left_wrist": (0.5, 1.10), "left_hip": (0.5, 1.15), "right_hip": (0.5, 1.15)},
+        vis_map={"left_wrist": 0.98},
+        pres_map={"left_wrist": 0.98},
+    )
+    out_oof = extract_upper_body_arrays(res_oof)
+    assert out_oof is not None
+    _, _, vis_oof, is_rel_oof = out_oof
+    assert vis_oof[IDX_LEFT_WRIST] == pytest.approx(0.0)
+    # Shoulders are still clearly visible -> desk-seated calibration remains reliable
+    assert is_rel_oof is True
+
+    # (b) Low presence lowers effective visibility even with high raw visibility
+    res_pres = _mock_mp_result(
+        vis_map={"left_elbow": 0.95},
+        pres_map={"left_elbow": 0.25},
+    )
+    out_pres = extract_upper_body_arrays(res_pres)
+    assert out_pres is not None
+    _, _, vis_pres, _ = out_pres
+    assert vis_pres[IDX_LEFT_ELBOW] == pytest.approx(0.25)
+
+    # (c) Midline duplicate wrist collapse zeroes weaker wrist & low-conf elbow
+    res_dup = _mock_mp_result(
+        image_xy_map={"left_wrist": (0.50, 0.25), "right_wrist": (0.51, 0.25)},
+        world_xyz_map={"left_wrist": (0.01, -0.65, -0.10), "right_wrist": (-0.01, -0.65, -0.10)},
+        vis_map={"left_elbow": 0.35, "left_wrist": 0.60, "right_elbow": 0.95, "right_wrist": 0.95},
+        pres_map={"left_elbow": 0.35, "left_wrist": 0.60, "right_elbow": 0.95, "right_wrist": 0.95},
+    )
+    out_dup = extract_upper_body_arrays(res_dup)
+    assert out_dup is not None
+    _, _, vis_dup, _ = out_dup
+    assert vis_dup[IDX_LEFT_WRIST] == pytest.approx(0.0)
+    assert vis_dup[IDX_LEFT_ELBOW] == pytest.approx(0.0)
+    assert vis_dup[IDX_RIGHT_WRIST] == pytest.approx(0.95)
+
+    # (d) Genuinely clasped hands with both arms high confidence keep both wrists active
+    res_clasp = _mock_mp_result(
+        image_xy_map={"left_wrist": (0.50, 0.45), "right_wrist": (0.51, 0.45)},
+        world_xyz_map={"left_wrist": (0.01, -0.45, -0.10), "right_wrist": (-0.01, -0.45, -0.10)},
+        vis_map={"left_elbow": 0.90, "left_wrist": 0.88, "right_elbow": 0.92, "right_wrist": 0.90},
+        pres_map={"left_elbow": 0.90, "left_wrist": 0.88, "right_elbow": 0.92, "right_wrist": 0.90},
+    )
+    out_clasp = extract_upper_body_arrays(res_clasp)
+    assert out_clasp is not None
+    _, _, vis_clasp, _ = out_clasp
+    assert vis_clasp[IDX_LEFT_WRIST] >= 0.85
+    assert vis_clasp[IDX_RIGHT_WRIST] >= 0.85

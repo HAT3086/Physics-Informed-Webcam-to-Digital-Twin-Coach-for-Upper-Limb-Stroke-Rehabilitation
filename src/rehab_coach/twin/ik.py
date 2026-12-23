@@ -38,11 +38,27 @@ class DifferentialIKSolver:
         posture_weight: float = 0.02,
         shoulder_rot_weight: float = 0.08,
         temporal_weight: float = 0.015,
+        min_visibility: float = 0.45,
+        full_visibility: float = 0.75,
+        occluded_decay: float = 0.85,
     ) -> None:
+        if not (0.0 <= min_visibility < full_visibility <= 1.0):
+            raise ValueError(
+                f"Expected 0.0 <= min_visibility < full_visibility <= 1.0, "
+                f"got min_visibility={min_visibility}, full_visibility={full_visibility}."
+            )
+        if not (0.0 <= occluded_decay < 1.0):
+            raise ValueError(
+                f"Expected 0.0 <= occluded_decay < 1.0, got occluded_decay={occluded_decay}."
+            )
+
         self.model = model
         self.max_iters = int(max_iters)
         self.damping = float(damping)
         self.step_size = float(step_size)
+        self.min_visibility = float(min_visibility)
+        self.full_visibility = float(full_visibility)
+        self.occluded_decay = float(occluded_decay)
 
         self._data = mujoco.MjData(model)
         self._nq = model.nq
@@ -71,6 +87,12 @@ class DifferentialIKSolver:
                 posture_weights[model.jnt_dofadr[jid]] = float(shoulder_rot_weight)
         self._posture_w2 = posture_weights ** 2
         self._temporal_w2 = float(temporal_weight) ** 2
+        if self.occluded_decay > 0.0:
+            self._occluded_temp_w2 = self._posture_w2 * (
+                self.occluded_decay / (1.0 - self.occluded_decay)
+            )
+        else:
+            self._occluded_temp_w2 = np.zeros_like(self._posture_w2)
 
         n_sites = len(self._site_ids)
         self._q_prev = np.zeros(self._nq, dtype=np.float64)
@@ -102,7 +124,8 @@ class DifferentialIKSolver:
         if visibility is not None:
             vis_arr = np.asarray(visibility, dtype=np.float64)
             vis_tracked = vis_arr[list(TRACKED_LANDMARK_INDICES)]
-            vis_scale = np.where(vis_tracked < 0.3, 0.1, np.clip(vis_tracked, 0.1, 1.0))
+            span = max(self.full_visibility - self.min_visibility, 1e-6)
+            vis_scale = np.clip((vis_tracked - self.min_visibility) / span, 0.0, 1.0)
             site_weights *= vis_scale
 
         q = (
@@ -112,8 +135,7 @@ class DifferentialIKSolver:
         )
 
         use_temporal = self._has_prev and q_init is None and self._temporal_w2 > 0.0
-        temp_w2 = self._temporal_w2 if use_temporal else 0.0
-        diag_reg = self._posture_w2 + temp_w2
+        all_sites_active = bool(np.all(site_weights > 0.0))
         diag_idx = np.diag_indices(self._nv)
 
         iters_used = 0
@@ -126,18 +148,30 @@ class DifferentialIKSolver:
                 raw_err = targets[k] - self._data.site_xpos[sid]
                 self._raw_errs[k] = raw_err
                 w = site_weights[k]
+                if w <= 0.0:
+                    self._err_stack[3 * k : 3 * k + 3] = 0.0
+                    self._jac_stack[3 * k : 3 * k + 3, :] = 0.0
+                    continue
                 self._err_stack[3 * k : 3 * k + 3] = w * raw_err
                 mujoco.mj_jacSite(self.model, self._data, self._jacp, None, sid)
                 self._jac_stack[3 * k : 3 * k + 3, :] = w * self._jacp
 
-            if float(np.max(np.abs(self._raw_errs))) < 1e-4:
+            if all_sites_active and float(np.max(np.abs(self._raw_errs))) < 1e-4:
                 break
 
             lhs = self._jac_stack.T @ self._jac_stack + self._damping_diag
-            lhs[diag_idx] += diag_reg
-            rhs = self._jac_stack.T @ self._err_stack - self._posture_w2 * q
             if use_temporal:
-                rhs -= temp_w2 * (q - self._q_prev)
+                col_active = np.einsum("ij,ij->j", self._jac_stack, self._jac_stack) > 1e-12
+                temp_w2_vec = np.where(col_active, self._temporal_w2, self._occluded_temp_w2)
+                lhs[diag_idx] += self._posture_w2 + temp_w2_vec
+                rhs = (
+                    self._jac_stack.T @ self._err_stack
+                    - self._posture_w2 * q
+                    - temp_w2_vec * (q - self._q_prev)
+                )
+            else:
+                lhs[diag_idx] += self._posture_w2
+                rhs = self._jac_stack.T @ self._err_stack - self._posture_w2 * q
             dq = np.linalg.solve(lhs, rhs)
 
             q = np.clip(q + self.step_size * dq, self._jnt_min, self._jnt_max)
@@ -154,12 +188,14 @@ class DifferentialIKSolver:
             ],
             dtype=np.float64,
         )
+        active = site_weights > 0.0
+        mean_error_m = float(np.mean(site_errors[active])) if np.any(active) else 0.0
 
         self._q_prev = q.copy()
         self._has_prev = True
         return IKResult(
             qpos=q,
             site_errors_m=site_errors,
-            mean_error_m=float(np.mean(site_errors)),
+            mean_error_m=mean_error_m,
             iterations=iters_used,
         )

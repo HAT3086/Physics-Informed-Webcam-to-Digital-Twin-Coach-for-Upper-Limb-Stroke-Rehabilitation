@@ -83,6 +83,9 @@ class BiomechanicalTwin:
             posture_weight=self.cfg.ik_posture_weight,
             shoulder_rot_weight=self.cfg.ik_shoulder_rot_weight,
             temporal_weight=self.cfg.ik_temporal_weight,
+            min_visibility=self.cfg.ik_min_visibility,
+            full_visibility=self.cfg.ik_full_visibility,
+            occluded_decay=self.cfg.ik_occluded_decay,
         )
         self.id_estimator = OnlineInverseDynamicsEstimator(
             self.model,
