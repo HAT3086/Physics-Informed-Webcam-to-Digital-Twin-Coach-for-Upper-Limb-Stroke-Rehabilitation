@@ -41,6 +41,7 @@ def draw_pose_hud(
     mirror: bool = False,
     twin_overloads: dict[str, float] | None = None,
     show_record_hint: bool = True,
+    extra_hint: str = "",
 ) -> np.ndarray:
     """Render upper-body skeleton and biomechanical telemetry panel onto a frame."""
     canvas = cv2.flip(frame_bgr, 1) if mirror else frame_bgr.copy()
@@ -165,6 +166,8 @@ def draw_pose_hud(
         if show_record_hint
         else "[C] Recalibrate   [Q] Quit"
     )
+    if extra_hint:
+        hint_text = f"{hint_text}   {extra_hint}"
     cv2.putText(
         canvas,
         hint_text,

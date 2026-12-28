@@ -69,6 +69,7 @@ class TwinConfig:
     ik_full_visibility: float = 0.75
     ik_occluded_decay: float = 0.85
     ik_wrist_occluded_decay: float = 0.985
+    ik_branch_escape_cooldown: int = 6
     qpos_min_cutoff: float = 3.5
     qpos_beta: float = 0.8
     qvel_min_cutoff: float = 3.0
@@ -104,6 +105,9 @@ class CoachConfig:
     min_alert_frames: int = 6
     overload_warn_threshold: float = 0.90
     target_arm_sum_m: float = 1.08
+    active_arm: str = "both"
+    min_tracking_visibility: float = 0.45
+    low_conf_clear_frames: int = 3
 
 
 @dataclass(slots=True)

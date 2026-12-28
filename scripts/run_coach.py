@@ -34,8 +34,10 @@ from rehab_coach.vision.landmarks import (
     IDX_NOSE,
     IDX_RIGHT_HIP,
     UPPER_BODY_NAMES,
+    VALID_ACTIVE_ARMS,
     BiomechanicalMetrics,
     compute_biomechanical_metrics,
+    is_tracking_confident,
 )
 from rehab_coach.vision.pose_estimator import MediaPipePoseEstimator
 
@@ -67,6 +69,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--checkpoint", type=Path, default=None, help="Override classifier checkpoint.")
     parser.add_argument("--device", choices=("cpu", "cuda", "auto"), default=None)
     parser.add_argument("--camera", type=int, default=None, help="Override camera index.")
+    parser.add_argument(
+        "--active-arm",
+        choices=VALID_ACTIVE_ARMS,
+        default=None,
+        help="Rehabilitation arm focus (both, left, or right).",
+    )
     parser.add_argument("--input", type=Path, default=None, help="Video file or .npz recording.")
     parser.add_argument("--record", type=Path, default=None, help="Optional .npz output recording path.")
     parser.add_argument("--no-twin", action="store_true", help="Hide MuJoCo 3D viewer window.")
@@ -175,9 +183,11 @@ def _print_summary(mode: str, profiler: StageProfiler, coach: CoachingEngine, dr
     if dropped_frames:
         print(f"  dropped_camera_frames: {dropped_frames}")
     cs = coach.session_summary()
+    paused_note = f" | Paused (low conf): {cs['paused_frames']}" if cs.get("paused_frames") else ""
     print(
+        f"Active arm: {cs['active_arm']} | "
         f"Good form: {cs['good_form_ratio'] * 100:.1f}% "
-        f"({cs['good_frames']}/{cs['calibrated_frames']} calibrated frames) | "
+        f"({cs['good_frames']}/{cs['calibrated_frames']} calibrated frames){paused_note} | "
         f"Alert episodes: {cs['alert_counts']}"
     )
 
@@ -196,6 +206,8 @@ def _run_offline_landmarks(
     no_display: bool,
     no_twin: bool,
     save_profile_path: Path | None,
+    active_arm: str = "both",
+    min_tracking_visibility: float = 0.45,
 ) -> int:
     if baseline is not None:
         twin.rebuild_for_baseline(baseline)
@@ -226,18 +238,27 @@ def _run_offline_landmarks(
             t1 = time.perf_counter()
             if viewer is not None:
                 with viewer.lock():
-                    _, id_res = twin.step(pts, t_sim, visibility=vis)
+                    _, id_res = twin.step(pts, t_sim, visibility=vis, active_arm=active_arm)
                 viewer.sync()
             else:
-                _, id_res = twin.step(pts, t_sim, visibility=vis)
+                _, id_res = twin.step(pts, t_sim, visibility=vis, active_arm=active_arm)
             profiler.record("twin", (time.perf_counter() - t1) * 1000.0)
 
             metrics = compute_biomechanical_metrics(pts, baseline=baseline)
+            tracking_ok = is_tracking_confident(
+                vis, active_arm=active_arm, min_visibility=min_tracking_visibility
+            )
 
             t2 = time.perf_counter()
             aligned = twin.align_world_xyz(pts)
             pred = classifier.update(aligned, id_res=id_res)
-            coach.update(pred, metrics=metrics, id_res=id_res, is_calibrated=True)
+            coach.update(
+                pred,
+                metrics=metrics,
+                id_res=id_res,
+                is_calibrated=True,
+                tracking_confident=tracking_ok,
+            )
             profiler.record("infer", (time.perf_counter() - t2) * 1000.0)
 
             profiler.record("total", (time.perf_counter() - t_frame0) * 1000.0)
@@ -265,6 +286,7 @@ def _run_camera_or_video(
     classifier: SlidingWindowClassifier,
     coach: CoachingEngine,
     profiler: StageProfiler,
+    active_arm: str = "both",
 ) -> int:
     is_webcam = args.mode == "webcam"
     if not is_webcam and (args.input is None or not args.input.is_file()):
@@ -368,6 +390,7 @@ def _run_camera_or_video(
                                 pose_frame.world_xyz,
                                 pose_frame.timestamp_sec,
                                 visibility=pose_frame.visibility,
+                                active_arm=active_arm,
                             )
                         viewer.sync()
                     else:
@@ -375,9 +398,16 @@ def _run_camera_or_video(
                             pose_frame.world_xyz,
                             pose_frame.timestamp_sec,
                             visibility=pose_frame.visibility,
+                            active_arm=active_arm,
                         )
                     profiler.record("twin", (time.perf_counter() - t_twin0) * 1000.0)
                     last_overloads = id_res.overload_by_region
+
+                    tracking_ok = is_tracking_confident(
+                        pose_frame.visibility,
+                        active_arm=active_arm,
+                        min_visibility=cfg.coach.min_tracking_visibility,
+                    )
 
                     t_inf0 = time.perf_counter()
                     aligned_xyz = twin.align_world_xyz(pose_frame.world_xyz)
@@ -387,6 +417,7 @@ def _run_camera_or_video(
                         metrics=metrics,
                         id_res=id_res,
                         is_calibrated=calibrator.is_calibrated,
+                        tracking_confident=tracking_ok,
                     )
                     profiler.record("infer", (time.perf_counter() - t_inf0) * 1000.0)
 
@@ -413,6 +444,7 @@ def _run_camera_or_video(
                         is_recording=recording_enabled,
                         mirror=is_webcam and cfg.camera.flip_horizontal,
                         show_record_hint=True,
+                        active_arm=active_arm,
                     )
                     cv2.imshow(window_name, hud)
                     profiler.record("render", (time.perf_counter() - t_ren0) * 1000.0)
@@ -439,6 +471,11 @@ def _run_camera_or_video(
                         last_state = None
                         last_overloads = None
                         print("Recalibrating neutral posture...")
+                    elif key in (ord("a"), ord("A")):
+                        order = ("both", "right", "left")
+                        active_arm = order[(order.index(active_arm) + 1) % len(order)]
+                        coach.set_active_arm(active_arm)
+                        print(f"Active arm set to: {active_arm}")
                     elif key in (ord("r"), ord("R")):
                         recording_enabled = not recording_enabled
                         if recording_enabled and record_path is None:
@@ -491,6 +528,7 @@ def main() -> int:
         f"(features={classifier.feature_set}, window={classifier.window_size}, device={classifier.device})"
     )
 
+    active_arm = args.active_arm if args.active_arm is not None else cfg.coach.active_arm
     twin = BiomechanicalTwin(cfg.twin)
     coach = CoachingEngine(
         class_names=classifier.class_names,
@@ -499,6 +537,8 @@ def main() -> int:
         clear_prob_threshold=cfg.coach.clear_prob_threshold,
         min_alert_frames=cfg.coach.min_alert_frames,
         overload_warn_threshold=cfg.coach.overload_warn_threshold,
+        active_arm=active_arm,
+        low_conf_clear_frames=cfg.coach.low_conf_clear_frames,
     )
     profiler = StageProfiler()
 
@@ -518,6 +558,8 @@ def main() -> int:
             no_display=args.no_display,
             no_twin=args.no_twin,
             save_profile_path=args.save_profile,
+            active_arm=active_arm,
+            min_tracking_visibility=cfg.coach.min_tracking_visibility,
         )
 
     if args.mode == "replay":
@@ -544,9 +586,11 @@ def main() -> int:
             no_display=args.no_display,
             no_twin=args.no_twin,
             save_profile_path=args.save_profile,
+            active_arm=active_arm,
+            min_tracking_visibility=cfg.coach.min_tracking_visibility,
         )
 
-    return _run_camera_or_video(args, cfg, twin, classifier, coach, profiler)
+    return _run_camera_or_video(args, cfg, twin, classifier, coach, profiler, active_arm=active_arm)
 
 
 if __name__ == "__main__":

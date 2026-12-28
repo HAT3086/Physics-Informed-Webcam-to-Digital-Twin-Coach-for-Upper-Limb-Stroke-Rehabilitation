@@ -273,6 +273,55 @@ def extract_upper_body_arrays(
     return world_xyz, image_xy, visibility, is_reliable
 
 
+VALID_ACTIVE_ARMS: tuple[str, ...] = ("both", "left", "right")
+
+
+def apply_active_arm_mask(
+    visibility: np.ndarray | None,
+    active_arm: str = "both",
+) -> np.ndarray | None:
+    """Zero out inactive arm elbow/wrist visibility while keeping shoulders active."""
+    arm = str(active_arm).lower()
+    if arm not in VALID_ACTIVE_ARMS:
+        raise ValueError(f"Unsupported active_arm '{active_arm}'; expected one of {VALID_ACTIVE_ARMS}.")
+    if arm == "both":
+        return None if visibility is None else np.asarray(visibility, dtype=np.float64).copy()
+
+    out = np.ones(9, dtype=np.float64) if visibility is None else np.asarray(visibility, dtype=np.float64).copy()
+    if arm == "right":
+        out[IDX_LEFT_ELBOW] = 0.0
+        out[IDX_LEFT_WRIST] = 0.0
+    else:
+        out[IDX_RIGHT_ELBOW] = 0.0
+        out[IDX_RIGHT_WRIST] = 0.0
+    return out
+
+
+def is_tracking_confident(
+    visibility: np.ndarray | None,
+    active_arm: str = "both",
+    min_visibility: float = 0.45,
+) -> bool:
+    """Return True when both shoulders and the active arm meet minimum visibility."""
+    arm = str(active_arm).lower()
+    if arm not in VALID_ACTIVE_ARMS:
+        raise ValueError(f"Unsupported active_arm '{active_arm}'; expected one of {VALID_ACTIVE_ARMS}.")
+    if visibility is None:
+        return True
+
+    vis = np.asarray(visibility, dtype=np.float64)
+    if vis[IDX_LEFT_SHOULDER] < min_visibility or vis[IDX_RIGHT_SHOULDER] < min_visibility:
+        return False
+    if arm == "left":
+        return bool(max(vis[IDX_LEFT_ELBOW], vis[IDX_LEFT_WRIST]) >= min_visibility)
+    if arm == "right":
+        return bool(max(vis[IDX_RIGHT_ELBOW], vis[IDX_RIGHT_WRIST]) >= min_visibility)
+    return bool(
+        max(vis[IDX_LEFT_ELBOW], vis[IDX_LEFT_WRIST], vis[IDX_RIGHT_ELBOW], vis[IDX_RIGHT_WRIST])
+        >= min_visibility
+    )
+
+
 def _wrap_angle_deg(angle_deg: float) -> float:
     return float(((angle_deg + 180.0) % 360.0) - 180.0)
 

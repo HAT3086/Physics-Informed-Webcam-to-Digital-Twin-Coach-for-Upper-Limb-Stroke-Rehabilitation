@@ -33,9 +33,9 @@ flowchart LR
 | **Week 2** | MuJoCo Anatomical Twin, Differential IK & `mj_inverse` | **Done** | Merged to `main` (`eb77f98`); synthetic IK `0.13 mm`, `0.32 ms/frame` |
 | **Week 3** | TRSPD Clinical Dataset Ingestion & Physics Features | **Done** | Merged to `main` (`d34712e`); `19` subjects / `149` trials / `70,845` frames (`mean IK=37.79 mm`) |
 | **Week 4** | PyTorch TCN / Transformer & 3-Way Ablation | **Done** | Merged to `main` (`b0a90b0`); best OOF Macro-F1 `0.5871` (`transformer + raw_xyz`), `Macro-AUROC 0.8183` (`tcn + raw_xyz`) |
-| **Week 5** | Closed-Loop Real-Time Integration | **Done (ready for visual test & push)** | `38/38` tests passing; webcam compute `19.69 ms` (`50.8 FPS`), total `32.56 ms` |
-| **Week 6** | Robustness, Calibration & Testing Polish | **Next** | Left/right arm support, occlusion gating, expanded test suite |
-| **Weeks 7–8** | Benchmarks, Demo Video & CV Packaging | Pending | Side-by-side demo recording, ablation README, final CV bullets |
+| **Week 5** | Closed-Loop Real-Time Integration | **Done** | Merged to `main` (`790310d`); `44/44` tests passing; nose-touch & behind-head fixes verified |
+| **Week 6** | Robustness, Arm-Crossing Stability & Eval CLI | **Done (ready for visual test & push)** | `51/51` tests passing; swap step `71.0° -> 5.1°`, TRSPD parity `2.38e-07` |
+| **Weeks 7–8** | Full Polish, Benchmarks, Demo Video & CV Packaging | **Next** | Full quality/testing polish pass, side-by-side demo recording, final README & CV bullets |
 
 ---
 
@@ -73,11 +73,13 @@ flowchart LR
 ### Week 5 — Closed-Loop Real-Time Integration
 - [x] Connect live webcam -> One-Euro -> MuJoCo IK/`mj_inverse` -> sliding-window PyTorch inference -> hysteresis coaching cues & HUD ([inference.py](src/rehab_coach/app/inference.py), [coaching.py](src/rehab_coach/app/coaching.py), [hud.py](src/rehab_coach/app/hud.py), [run_coach.py](scripts/run_coach.py))
 - [x] Decouple webcam I/O via 1-slot threaded reader + per-stage latency profiler ([capture.py](src/rehab_coach/app/capture.py), [profiler.py](src/rehab_coach/app/profiler.py), [test_app_coach.py](tests/test_app_coach.py)): webcam `pose=17.33 ms`, `twin=1.32 ms`, `infer=1.04 ms`, `total=32.56 ms` (`30.7 FPS` steady-state); synthetic `712.3 FPS`
-- [ ] User interactive live-coach test & `git push -u origin feat/week5-realtime-coach`
+- [x] User interactive live-coach test & `git push -u origin feat/week5-realtime-coach` (merged in `790310d`)
 
 ### Week 6 — Robustness, Calibration & Testing Polish
-- [ ] Left/right active arm selection, occlusion/confidence gating, and camera angle/distance sensitivity checks
-- [ ] Expand automated test suite and reproducible evaluation CLI scripts
+- [x] Add temporal anti-swap & outlier-jump stabilizer ([stabilizer.py](src/rehab_coach/vision/stabilizer.py)) + wider cross-body adduction (`-38°`) / rotation (`±95°`) & IK branch-escape cooldown ([model.py](src/rehab_coach/twin/model.py), [ik.py](src/rehab_coach/twin/ik.py)): crossed-arm swap step `71.0° -> 5.1°`, overload `1.28x -> 0.44x`
+- [x] Add left/right/both active-arm mode (`--active-arm`, `[A]` hotkey), confidence-gated coaching pause & inactive-arm load filtering ([landmarks.py](src/rehab_coach/vision/landmarks.py), [coaching.py](src/rehab_coach/app/coaching.py), [hud.py](src/rehab_coach/app/hud.py), [run_coach.py](scripts/run_coach.py))
+- [x] Add reproducible robustness & TRSPD live-parity evaluation CLI ([robustness.py](src/rehab_coach/eval/robustness.py), [eval_robustness.py](scripts/eval_robustness.py)) + expanded test suite ([test_robustness.py](tests/test_robustness.py), `51/51` passing)
+- [ ] User interactive webcam test (crossed arms, `--active-arm left|right`, `[A]` hotkey) & `git push -u origin feat/week6-robustness`
 
 ### Weeks 7–8 — Benchmarks, Demo Media & CV Packaging
 - [ ] Optional stretch benchmark: MediaPipe Pose Landmarker vs. RTMPose3D (ONNX Runtime GPU)
@@ -129,8 +131,12 @@ uv run python scripts/train_model.py --model tcn --features raw_xyz --split grou
 
 # Run Week-5 flagship closed-loop coach (webcam, video, .npz replay, or synthetic)
 uv run python scripts/run_coach.py --mode webcam
+uv run python scripts/run_coach.py --mode webcam --active-arm right
 uv run python scripts/run_coach.py --mode synthetic --no-display
 
+# Run Week-6 reproducible robustness & TRSPD live-parity evaluation
+uv run python scripts/eval_robustness.py
+
 # Push feature branch to GitHub
-git push -u origin feat/week5-realtime-coach
+git push -u origin feat/week6-robustness
 ```
