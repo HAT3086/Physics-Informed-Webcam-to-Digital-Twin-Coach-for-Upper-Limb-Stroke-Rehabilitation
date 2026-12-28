@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from rehab_coach.app.inference import PredictionResult
+from rehab_coach.config import ThresholdConfig
 from rehab_coach.data.trspd import TRSPD_CLASS_NAMES
 from rehab_coach.twin.dynamics import InverseDynamicsResult
 from rehab_coach.vision.landmarks import VALID_ACTIVE_ARMS, BiomechanicalMetrics
@@ -44,9 +45,13 @@ class CoachingEngine:
         overload_warn_threshold: float = 0.90,
         active_arm: str = "both",
         low_conf_clear_frames: int = 3,
+        thresholds: ThresholdConfig | None = None,
+        kinematic_gate_ratio: float = 0.50,
     ) -> None:
         if clear_prob_threshold > alert_prob_threshold:
             raise ValueError("clear_prob_threshold must be <= alert_prob_threshold.")
+        if kinematic_gate_ratio < 0.0:
+            raise ValueError("kinematic_gate_ratio must be >= 0.0.")
         arm = str(active_arm).lower()
         if arm not in VALID_ACTIVE_ARMS:
             raise ValueError(
@@ -60,6 +65,8 @@ class CoachingEngine:
         self.overload_warn_threshold = float(overload_warn_threshold)
         self.active_arm = arm
         self.low_conf_clear_frames = max(1, int(low_conf_clear_frames))
+        self.thresholds = thresholds
+        self.kinematic_gate_ratio = float(kinematic_gate_ratio)
 
         self._name_to_idx = {name: i for i, name in enumerate(self.class_names)}
         self._smoothed = np.zeros(len(self.class_names), dtype=np.float32)
@@ -74,6 +81,7 @@ class CoachingEngine:
         self._good_frames: int = 0
         self._paused_frames: int = 0
         self._low_conf_streak: int = 0
+        self._vetoed_ood_frames: int = 0
         self._alert_counts: dict[str, int] = {
             name: 0 for name in self.class_names[1:]
         }
@@ -102,9 +110,33 @@ class CoachingEngine:
         self._good_frames = 0
         self._paused_frames = 0
         self._low_conf_streak = 0
+        self._vetoed_ood_frames = 0
         for key in self._alert_counts:
             self._alert_counts[key] = 0
         self._last_load_warn_active = False
+
+    def _passes_kinematic_gate(
+        self,
+        comp_name: str,
+        metrics: BiomechanicalMetrics | None,
+    ) -> bool:
+        """Cross-check AI softmax alert against calibrated 3D kinematics to veto OOD errors."""
+        if metrics is None or self.thresholds is None or self.kinematic_gate_ratio <= 0.0:
+            return True
+        ratio = self.kinematic_gate_ratio
+        if comp_name == "lean_forward":
+            return bool(metrics.trunk_forward_lean_deg >= ratio * self.thresholds.trunk_forward_lean_deg)
+        if comp_name == "trunk_rotation":
+            return bool(abs(metrics.trunk_rotation_deg) >= ratio * self.thresholds.trunk_rotation_deg)
+        if comp_name == "shoulder_elevation":
+            if self.active_arm == "left":
+                hike = metrics.left_shoulder_elevation_cm
+            elif self.active_arm == "right":
+                hike = metrics.right_shoulder_elevation_cm
+            else:
+                hike = max(metrics.left_shoulder_elevation_cm, metrics.right_shoulder_elevation_cm)
+            return bool(hike >= ratio * self.thresholds.shoulder_elevation_cm)
+        return True
 
     def _build_compensation_cue(
         self,
@@ -197,29 +229,46 @@ class CoachingEngine:
 
         # Hysteresis state machine over compensatory classes (indices 1..C-1)
         if self._active_alert in ("none", "joint_load"):
-            comp_probs = self._smoothed[1:]
-            cand_idx = 1 + int(np.argmax(comp_probs))
-            cand_name = self.class_names[cand_idx]
-            cand_prob = float(self._smoothed[cand_idx])
+            comp_order = sorted(
+                range(1, len(self.class_names)),
+                key=lambda idx: float(self._smoothed[idx]),
+                reverse=True,
+            )
+            any_above = False
+            chosen_name: str | None = None
+            for idx in comp_order:
+                prob = float(self._smoothed[idx])
+                if prob < self.alert_prob_threshold:
+                    break
+                any_above = True
+                cname = self.class_names[idx]
+                if self._passes_kinematic_gate(cname, metrics):
+                    chosen_name = cname
+                    break
 
-            if cand_prob >= self.alert_prob_threshold:
-                if self._candidate_name == cand_name:
+            if chosen_name is not None:
+                if self._candidate_name == chosen_name:
                     self._candidate_streak += 1
                 else:
-                    self._candidate_name = cand_name
+                    self._candidate_name = chosen_name
                     self._candidate_streak = 1
 
                 if self._candidate_streak >= self.min_alert_frames:
-                    self._active_alert = cand_name
-                    self._alert_counts[cand_name] = self._alert_counts.get(cand_name, 0) + 1
+                    self._active_alert = chosen_name
+                    self._alert_counts[chosen_name] = self._alert_counts.get(chosen_name, 0) + 1
                     self._candidate_streak = 0
                     self._last_load_warn_active = False
             else:
+                if any_above:
+                    self._vetoed_ood_frames += 1
                 self._candidate_name = "none"
                 self._candidate_streak = 0
         else:
             active_idx = self._name_to_idx.get(self._active_alert, 0)
-            if float(self._smoothed[active_idx]) < self.clear_prob_threshold:
+            if (
+                float(self._smoothed[active_idx]) < self.clear_prob_threshold
+                or not self._passes_kinematic_gate(self._active_alert, metrics)
+            ):
                 self._active_alert = "none"
                 self._candidate_name = "none"
                 self._candidate_streak = 0
@@ -269,6 +318,7 @@ class CoachingEngine:
             "calibrated_frames": self._calibrated_frames,
             "good_frames": self._good_frames,
             "paused_frames": self._paused_frames,
+            "vetoed_ood_frames": self._vetoed_ood_frames,
             "good_form_ratio": (
                 float(self._good_frames / self._calibrated_frames)
                 if self._calibrated_frames > 0

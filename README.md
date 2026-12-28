@@ -119,10 +119,34 @@ Run the full live pipeline (threaded webcam + MediaPipe 3D pose + MuJoCo twin + 
 # Live webcam + MuJoCo 3D viewer + coaching HUD
 uv run python scripts/run_coach.py --mode webcam
 
+# Focus rehabilitation on one arm (both, left, or right; cycle live with [A])
+uv run python scripts/run_coach.py --mode webcam --active-arm right
+
 # Optional flags: --no-twin, --record outputs/session.npz, --save-profile outputs/profile.json
 uv run python scripts/run_coach.py --mode synthetic --no-display
 uv run python scripts/run_coach.py --mode replay --input outputs/sample_reach.npz
 ```
+
+Live coach hotkeys:
+- `A` — Cycle active rehabilitation arm (`both` → `right` → `left`)
+- `C` — Recalibrate 2-second neutral seated posture
+- `R` — Toggle `.npz` session recording
+- `Q` / `Esc` — Quit
+
+---
+
+## Robustness & Evaluation (Week 6 + Polish Pass)
+
+Run the reproducible sensitivity, occlusion/wrist-swap stress, OOD physics-gating, and TRSPD live-parity suite (saves JSON + Markdown reports to `outputs/evaluations/`):
+
+```powershell
+uv run python scripts/eval_robustness.py
+```
+
+Key safeguards built into the live pipeline:
+- **Temporal anti-swap & outlier stabilizer (`PoseLandmarkStabilizer`)**: corrects transient L/R wrist swaps during forearm crossing, damps impossible single-frame jumps with streak recovery, and sanitizes non-finite (`NaN`/`Inf`) sensor coordinates.
+- **Occlusion-safe Differential IK**: zero-gates off-screen limbs, rescues in-frame self-occluded wrists behind the head, preserves bent elbows during wrist-only occlusion, widens cross-body adduction (`-38°`) / rotation (`±95°`), and applies branch-escape cooldown.
+- **Confidence- & physics-gated coaching (`CoachingEngine`)**: pauses alerts during low-confidence dropouts, filters joint-load warnings to the active arm, and cross-checks AI softmax predictions against calibrated 3D `BiomechanicalMetrics` (`kinematic_gate_ratio=0.50`) to veto out-of-distribution false positives.
 
 ---
 

@@ -77,6 +77,19 @@ class PoseLandmarkStabilizer:
         vis = np.asarray(visibility, dtype=np.float64).copy()
         ts = float(timestamp_sec)
 
+        # Sanitize any non-finite sensor coordinates before history/swap math
+        for j in range(9):
+            if not np.all(np.isfinite(w[j])) or not np.all(np.isfinite(img[j])):
+                if self._prev_world is not None and self._prev_image is not None:
+                    w[j] = self._prev_world[j]
+                    img[j] = self._prev_image[j]
+                else:
+                    w[j] = 0.0
+                    img[j] = 0.0
+                vis[j] = 0.0
+                self.outliers_damped += 1
+        vis = np.where(np.isfinite(vis), np.clip(vis, 0.0, 1.0), 0.0)
+
         if self._prev_world is None or self._prev_image is None or self._prev_vis is None or self._prev_ts is None:
             self._outlier_streak = [0] * 9
             self._prev_world = w.copy()

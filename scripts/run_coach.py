@@ -184,10 +184,11 @@ def _print_summary(mode: str, profiler: StageProfiler, coach: CoachingEngine, dr
         print(f"  dropped_camera_frames: {dropped_frames}")
     cs = coach.session_summary()
     paused_note = f" | Paused (low conf): {cs['paused_frames']}" if cs.get("paused_frames") else ""
+    veto_note = f" | Vetoed OOD: {cs['vetoed_ood_frames']}" if cs.get("vetoed_ood_frames") else ""
     print(
         f"Active arm: {cs['active_arm']} | "
         f"Good form: {cs['good_form_ratio'] * 100:.1f}% "
-        f"({cs['good_frames']}/{cs['calibrated_frames']} calibrated frames){paused_note} | "
+        f"({cs['good_frames']}/{cs['calibrated_frames']} calibrated frames){paused_note}{veto_note} | "
         f"Alert episodes: {cs['alert_counts']}"
     )
 
@@ -539,6 +540,8 @@ def main() -> int:
         overload_warn_threshold=cfg.coach.overload_warn_threshold,
         active_arm=active_arm,
         low_conf_clear_frames=cfg.coach.low_conf_clear_frames,
+        thresholds=cfg.thresholds,
+        kinematic_gate_ratio=cfg.coach.kinematic_gate_ratio,
     )
     profiler = StageProfiler()
 

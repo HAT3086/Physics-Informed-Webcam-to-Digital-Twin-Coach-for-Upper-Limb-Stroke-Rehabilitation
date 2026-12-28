@@ -34,8 +34,9 @@ flowchart LR
 | **Week 3** | TRSPD Clinical Dataset Ingestion & Physics Features | **Done** | Merged to `main` (`d34712e`); `19` subjects / `149` trials / `70,845` frames (`mean IK=37.79 mm`) |
 | **Week 4** | PyTorch TCN / Transformer & 3-Way Ablation | **Done** | Merged to `main` (`b0a90b0`); best OOF Macro-F1 `0.5871` (`transformer + raw_xyz`), `Macro-AUROC 0.8183` (`tcn + raw_xyz`) |
 | **Week 5** | Closed-Loop Real-Time Integration | **Done** | Merged to `main` (`790310d`); `44/44` tests passing; nose-touch & behind-head fixes verified |
-| **Week 6** | Robustness, Arm-Crossing Stability & Eval CLI | **Done (ready for visual test & push)** | `51/51` tests passing; swap step `71.0° -> 5.1°`, TRSPD parity `2.38e-07` |
-| **Weeks 7–8** | Full Polish, Benchmarks, Demo Video & CV Packaging | **Next** | Full quality/testing polish pass, side-by-side demo recording, final README & CV bullets |
+| **Week 6** | Robustness, Arm-Crossing Stability & Eval CLI | **Done** | Merged to `main` (`e76c455`); `51/51` tests passing; swap step `71.0° -> 5.1°`, TRSPD parity `2.38e-07` |
+| **Polish & QA Pass** | Physics-Gated OOD Alerts, Config/NaN Hardening & CLI Tests | **Done (ready for push)** | `57/57` tests passing; OOD behind-head lean veto `0` false alerts; shoulder ref tuned `22 -> 26 Nm` |
+| **Weeks 7–8** | Benchmarks, Demo Video & CV Packaging | **Next** | Optional RTMPose3D benchmark, 45s side-by-side demo recording, final CV bullets |
 
 ---
 
@@ -79,7 +80,13 @@ flowchart LR
 - [x] Add temporal anti-swap & outlier-jump stabilizer ([stabilizer.py](src/rehab_coach/vision/stabilizer.py)) + wider cross-body adduction (`-38°`) / rotation (`±95°`) & IK branch-escape cooldown ([model.py](src/rehab_coach/twin/model.py), [ik.py](src/rehab_coach/twin/ik.py)): crossed-arm swap step `71.0° -> 5.1°`, overload `1.28x -> 0.44x`
 - [x] Add left/right/both active-arm mode (`--active-arm`, `[A]` hotkey), confidence-gated coaching pause & inactive-arm load filtering ([landmarks.py](src/rehab_coach/vision/landmarks.py), [coaching.py](src/rehab_coach/app/coaching.py), [hud.py](src/rehab_coach/app/hud.py), [run_coach.py](scripts/run_coach.py))
 - [x] Add reproducible robustness & TRSPD live-parity evaluation CLI ([robustness.py](src/rehab_coach/eval/robustness.py), [eval_robustness.py](scripts/eval_robustness.py)) + expanded test suite ([test_robustness.py](tests/test_robustness.py), `51/51` passing)
-- [ ] User interactive webcam test (crossed arms, `--active-arm left|right`, `[A]` hotkey) & `git push -u origin feat/week6-robustness`
+- [x] User interactive webcam test (crossed arms, `--active-arm left|right`, `[A]` hotkey) & `git push -u origin feat/week6-robustness` (merged in `e76c455`)
+
+### Polish & Quality Testing Pass
+- [x] Add config validation (`validate_config`), shoulder torque ref calibration (`22.0 -> 26.0 Nm`), and `kinematic_gate_ratio=0.50` physics-consistent OOD alert gating ([config.py](src/rehab_coach/config.py), [coaching.py](src/rehab_coach/app/coaching.py), [run_coach.py](scripts/run_coach.py))
+- [x] Harden `NaN`/`Inf` sensor sanitization in stabilizer & IK, dim inactive-arm load bars in HUD, and complete `vision/__init__.py` exports ([stabilizer.py](src/rehab_coach/vision/stabilizer.py), [ik.py](src/rehab_coach/twin/ik.py), [hud.py](src/rehab_coach/app/hud.py), [__init__.py](src/rehab_coach/vision/__init__.py))
+- [x] Add OOD lean veto check to [robustness.py](src/rehab_coach/eval/robustness.py) + end-to-end CLI/edge-case integration suite ([test_cli_integration.py](tests/test_cli_integration.py)) + updated [README.md](README.md)
+- [ ] User review & `git push -u origin feat/week6-robustness`
 
 ### Weeks 7–8 — Benchmarks, Demo Media & CV Packaging
 - [ ] Optional stretch benchmark: MediaPipe Pose Landmarker vs. RTMPose3D (ONNX Runtime GPU)
