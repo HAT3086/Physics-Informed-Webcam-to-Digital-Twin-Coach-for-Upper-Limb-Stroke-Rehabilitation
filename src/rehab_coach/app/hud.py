@@ -81,6 +81,7 @@ def draw_coach_hud(
     is_recording: bool = False,
     mirror: bool = False,
     show_record_hint: bool = True,
+    active_arm: str = "both",
 ) -> np.ndarray:
     """Render full closed-loop coaching overlay onto a BGR frame."""
     canvas = draw_pose_hud(
@@ -96,6 +97,7 @@ def draw_coach_hud(
         mirror=mirror,
         twin_overloads=None,
         show_record_hint=show_record_hint,
+        extra_hint="[A] Arm",
     )
     h, w = canvas.shape[:2]
     font = cv2.FONT_HERSHEY_SIMPLEX
@@ -118,7 +120,16 @@ def draw_coach_hud(
         y = y0 + 24
 
         buf_pct = int(round((prediction.buffer_fill_ratio if prediction else 0.0) * 100.0))
-        cv2.putText(canvas, f"AI Classifier (buf {buf_pct}%)", (lx, y), font, 0.48, _COLOR_TEXT, 1, cv2.LINE_AA)
+        cv2.putText(
+            canvas,
+            f"AI ({active_arm.upper()}) | buf {buf_pct}%",
+            (lx, y),
+            font,
+            0.46,
+            _COLOR_TEXT,
+            1,
+            cv2.LINE_AA,
+        )
         y += 16
 
         if coaching_state is not None and prediction is not None:

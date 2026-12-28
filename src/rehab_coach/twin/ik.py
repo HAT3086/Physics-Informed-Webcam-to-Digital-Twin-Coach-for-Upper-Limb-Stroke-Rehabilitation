@@ -52,6 +52,7 @@ class DifferentialIKSolver:
         full_visibility: float = 0.75,
         occluded_decay: float = 0.85,
         wrist_occluded_decay: float = 0.985,
+        branch_escape_cooldown: int = 6,
     ) -> None:
         if not (0.0 <= min_visibility < full_visibility <= 1.0):
             raise ValueError(
@@ -67,6 +68,10 @@ class DifferentialIKSolver:
                 f"Expected 0.0 <= wrist_occluded_decay < 1.0, "
                 f"got wrist_occluded_decay={wrist_occluded_decay}."
             )
+        if branch_escape_cooldown < 0:
+            raise ValueError(
+                f"Expected branch_escape_cooldown >= 0, got {branch_escape_cooldown}."
+            )
 
         self.model = model
         self.max_iters = int(max_iters)
@@ -76,6 +81,7 @@ class DifferentialIKSolver:
         self.full_visibility = float(full_visibility)
         self.occluded_decay = float(occluded_decay)
         self.wrist_occluded_decay = float(wrist_occluded_decay)
+        self.branch_escape_cooldown = int(branch_escape_cooldown)
 
         self._data = mujoco.MjData(model)
         self._nq = model.nq
@@ -137,6 +143,7 @@ class DifferentialIKSolver:
         n_sites = len(self._site_ids)
         self._q_prev = np.zeros(self._nq, dtype=np.float64)
         self._has_prev = False
+        self._escape_cooldown = [0, 0]
         self._jacp = np.zeros((3, self._nv), dtype=np.float64)
         self._jac_stack = np.zeros((3 * n_sites, self._nv), dtype=np.float64)
         self._err_stack = np.zeros(3 * n_sites, dtype=np.float64)
@@ -147,6 +154,7 @@ class DifferentialIKSolver:
         """Reset warm-start joint configuration to neutral zero."""
         self._q_prev.fill(0.0)
         self._has_prev = False
+        self._escape_cooldown = [0, 0]
 
     def _analytic_arm_seed(
         self,
@@ -185,7 +193,7 @@ class DifferentialIKSolver:
                 best_rot = float(q_cand[dofs[2]])
                 best_werr = float("inf")
                 wr_sid = self._site_ids[k_wr]
-                for rdeg in (-75.0, -45.0, -15.0, 15.0, 45.0, 75.0):
+                for rdeg in (-90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0):
                     cand_rot = float(
                         np.clip(np.radians(rdeg), self._jnt_min[dofs[2]], self._jnt_max[dofs[2]])
                     )
@@ -308,7 +316,13 @@ class DifferentialIKSolver:
         )
 
         # Escape Euler branch traps (e.g., abd > 90 deg) when an active arm stalls
-        for spec in self._arm_specs:
+        for arm_idx in range(len(self._escape_cooldown)):
+            if self._escape_cooldown[arm_idx] > 0:
+                self._escape_cooldown[arm_idx] -= 1
+
+        for arm_idx, spec in enumerate(self._arm_specs):
+            if self._escape_cooldown[arm_idx] > 0:
+                continue
             _, _, _, k_el, k_wr, dofs = spec
             el_bad = site_weights[k_el] > 0.0 and site_errors[k_el] > 0.055
             wr_bad = site_weights[k_wr] > 0.0 and site_errors[k_wr] > 0.12
@@ -329,10 +343,11 @@ class DifferentialIKSolver:
                 alt_cost = (site_weights[k_el] * errs_alt[k_el]) ** 2 + (
                     site_weights[k_wr] * errs_alt[k_wr]
                 ) ** 2
-                if alt_cost < 0.65 * cur_cost:
+                if alt_cost < 0.55 * cur_cost:
                     q = q_alt
                     site_errors = errs_alt
                     iters_used += iters_alt
+                    self._escape_cooldown[arm_idx] = self.branch_escape_cooldown
 
         active = site_weights > 0.0
         mean_error_m = float(np.mean(site_errors[active])) if np.any(active) else 0.0

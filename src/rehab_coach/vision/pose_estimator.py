@@ -14,6 +14,7 @@ from mediapipe.tasks.python import vision as mp_vision
 from rehab_coach.config import FilterConfig, PoseConfig
 from rehab_coach.vision.filtering import OneEuroFilter
 from rehab_coach.vision.landmarks import UpperBodyPoseFrame, extract_upper_body_arrays
+from rehab_coach.vision.stabilizer import PoseLandmarkStabilizer
 
 _MODEL_URL_TEMPLATE = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
@@ -65,6 +66,7 @@ class MediaPipePoseEstimator:
             output_segmentation_masks=False,
         )
         self._landmarker = mp_vision.PoseLandmarker.create_from_options(options)
+        self._stabilizer = PoseLandmarkStabilizer()
         self._world_filter = OneEuroFilter(
             min_cutoff=self.filter_cfg.min_cutoff,
             beta=self.filter_cfg.beta,
@@ -78,7 +80,8 @@ class MediaPipePoseEstimator:
         self._last_timestamp_ms: int = -1
 
     def reset_filters(self) -> None:
-        """Reset temporal landmark filters."""
+        """Reset temporal landmark stabilizer and One-Euro filters."""
+        self._stabilizer.reset()
         self._world_filter.reset()
         self._image_filter.reset()
 
@@ -102,6 +105,9 @@ class MediaPipePoseEstimator:
 
         world_xyz, image_xy, visibility, is_reliable = extracted
         smooth_ts = ts_ms / 1000.0
+        world_xyz, image_xy, visibility = self._stabilizer.update(
+            world_xyz, image_xy, visibility, smooth_ts
+        )
         world_xyz = self._world_filter.filter(world_xyz, smooth_ts)
         image_xy = self._image_filter.filter(image_xy, smooth_ts)
 

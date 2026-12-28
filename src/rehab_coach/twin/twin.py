@@ -19,6 +19,7 @@ from rehab_coach.twin.model import (
     apply_anthropometry_inplace,
     load_upper_body_model,
 )
+from rehab_coach.vision.landmarks import apply_active_arm_mask
 
 if TYPE_CHECKING:
     from rehab_coach.vision.calibration import CalibrationBaseline
@@ -87,6 +88,7 @@ class BiomechanicalTwin:
             full_visibility=self.cfg.ik_full_visibility,
             occluded_decay=self.cfg.ik_occluded_decay,
             wrist_occluded_decay=self.cfg.ik_wrist_occluded_decay,
+            branch_escape_cooldown=self.cfg.ik_branch_escape_cooldown,
         )
         self.id_estimator = OnlineInverseDynamicsEstimator(
             self.model,
@@ -138,10 +140,12 @@ class BiomechanicalTwin:
         world_xyz: np.ndarray,
         timestamp_sec: float,
         visibility: np.ndarray | None = None,
+        active_arm: str = "both",
     ) -> tuple[IKResult, InverseDynamicsResult]:
         """Retarget canonical 3D landmarks, estimate joint loads, and color indicator geoms."""
         aligned_xyz = self.align_world_xyz(world_xyz)
-        ik_res = self.ik_solver.solve(aligned_xyz, visibility=visibility)
+        masked_vis = apply_active_arm_mask(visibility, active_arm=active_arm)
+        ik_res = self.ik_solver.solve(aligned_xyz, visibility=masked_vis)
         id_res = self.id_estimator.update(ik_res.qpos, timestamp_sec)
 
         self.data.qpos[:] = id_res.qpos

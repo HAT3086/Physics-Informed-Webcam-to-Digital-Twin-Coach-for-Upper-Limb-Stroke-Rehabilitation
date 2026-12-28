@@ -130,8 +130,8 @@ def _arm_mjcf(
             <site name="site_{side}_shoulder" pos="0 0 0" size="0.016" rgba="1 1 1 0.4"/>
             <geom name="geom_load_{side}_shoulder" type="sphere" pos="0 0 0" size="0.044" rgba="0.2 0.85 0.35 1" contype="0" conaffinity="0"/>
             <joint name="{side}_shoulder_flexion" type="hinge" axis="0 -1 0" range="{_deg(-45):.4f} {_deg(175):.4f}" stiffness="1.5" damping="1.0"/>
-            <joint name="{side}_shoulder_abduction" type="hinge" axis="{abd_axis}" range="{_deg(-20):.4f} {_deg(165):.4f}" stiffness="1.5" damping="1.0"/>
-            <joint name="{side}_shoulder_rotation" type="hinge" axis="{rot_axis}" range="{_deg(-80):.4f} {_deg(80):.4f}" stiffness="1.0" damping="0.8"/>
+            <joint name="{side}_shoulder_abduction" type="hinge" axis="{abd_axis}" range="{_deg(-38):.4f} {_deg(165):.4f}" stiffness="1.5" damping="1.0"/>
+            <joint name="{side}_shoulder_rotation" type="hinge" axis="{rot_axis}" range="{_deg(-95):.4f} {_deg(95):.4f}" stiffness="1.0" damping="0.8"/>
             <geom name="geom_{side}_upper_arm" type="capsule" fromto="0 0 0 0 0 {-upper_arm_len:.4f}" size="0.032" rgba="0.32 0.54 0.82 1" contype="0" conaffinity="0"/>
             <body name="{side}_forearm" pos="0 0 {-upper_arm_len:.4f}">
               <inertial pos="0 0 {-forearm_len * 0.43:.4f}" mass="{forearm_mass:.4f}" diaginertia="0.010 0.010 0.002"/>
