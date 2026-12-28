@@ -150,10 +150,15 @@ def draw_coach_hud(
         y += 14
 
         for key, short in _SHORT_REGION_NAMES:
+            is_inactive = (
+                (active_arm == "right" and key in ("left_shoulder", "left_elbow"))
+                or (active_arm == "left" and key in ("right_shoulder", "right_elbow"))
+            )
             val = float(twin_overloads.get(key, 0.0)) if twin_overloads else 0.0
-            color = _overload_color(val)
-            cv2.putText(canvas, short, (lx, y + 10), font, 0.42, _COLOR_TEXT, 1, cv2.LINE_AA)
-            _draw_bar(canvas, bx, y, bar_w, 11, val / 1.5, color)
+            color = _COLOR_MUTED if is_inactive else _overload_color(val)
+            label_color = _COLOR_MUTED if is_inactive else _COLOR_TEXT
+            cv2.putText(canvas, short, (lx, y + 10), font, 0.42, label_color, 1, cv2.LINE_AA)
+            _draw_bar(canvas, bx, y, bar_w, 11, 0.0 if is_inactive else val / 1.5, color)
             cv2.putText(canvas, f"{val:4.2f}", (bx + bar_w + 6, y + 10), font, 0.40, color, 1, cv2.LINE_AA)
             y += 21
 

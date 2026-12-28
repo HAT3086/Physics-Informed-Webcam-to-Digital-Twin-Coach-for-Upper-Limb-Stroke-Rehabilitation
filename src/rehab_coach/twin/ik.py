@@ -289,11 +289,19 @@ class DifferentialIKSolver:
         if pts.shape != (9, 3):
             raise ValueError(f"Expected target_world_xyz shape (9, 3), got {pts.shape}.")
 
-        targets = pts[list(TRACKED_LANDMARK_INDICES)]
+        targets = pts[list(TRACKED_LANDMARK_INDICES)].copy()
         site_weights = _BASE_SITE_WEIGHTS.copy()
+        finite_mask = np.all(np.isfinite(targets), axis=1)
+        if not np.all(finite_mask):
+            targets[~finite_mask] = 0.0
+            site_weights[~finite_mask] = 0.0
         if visibility is not None:
             vis_arr = np.asarray(visibility, dtype=np.float64)
-            vis_tracked = vis_arr[list(TRACKED_LANDMARK_INDICES)]
+            vis_tracked = np.where(
+                np.isfinite(vis_arr[list(TRACKED_LANDMARK_INDICES)]),
+                vis_arr[list(TRACKED_LANDMARK_INDICES)],
+                0.0,
+            )
             span = max(self.full_visibility - self.min_visibility, 1e-6)
             vis_scale = np.clip((vis_tracked - self.min_visibility) / span, 0.0, 1.0)
             site_weights *= vis_scale
@@ -349,6 +357,8 @@ class DifferentialIKSolver:
                     iters_used += iters_alt
                     self._escape_cooldown[arm_idx] = self.branch_escape_cooldown
 
+        if not np.all(finite_mask):
+            site_errors[~finite_mask] = 0.0
         active = site_weights > 0.0
         mean_error_m = float(np.mean(site_errors[active])) if np.any(active) else 0.0
 

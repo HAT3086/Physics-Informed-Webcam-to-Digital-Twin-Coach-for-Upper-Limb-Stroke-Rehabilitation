@@ -13,6 +13,7 @@ import torch
 
 from rehab_coach.app.coaching import CoachingEngine
 from rehab_coach.app.inference import PredictionResult, SlidingWindowClassifier
+from rehab_coach.config import ThresholdConfig
 from rehab_coach.data.features import load_trial_bundle
 from rehab_coach.data.trspd import TRSPD_CLASS_NAMES
 from rehab_coach.models.dataset import CausalWindowDataset
@@ -36,6 +37,7 @@ from rehab_coach.vision.landmarks import (
     IDX_RIGHT_HIP,
     IDX_RIGHT_SHOULDER,
     IDX_RIGHT_WRIST,
+    BiomechanicalMetrics,
     UpperBodyPoseFrame,
     compute_biomechanical_metrics,
     is_tracking_confident,
@@ -396,6 +398,36 @@ def evaluate_occlusion_and_swap_stress() -> dict[str, Any]:
     coach_r = CoachingEngine(active_arm="right", overload_warn_threshold=0.90)
     st_r = coach_r.update(good_pred, id_res=fake_id, is_calibrated=True, tracking_confident=True)
 
+    # 6. OOD physics-consistent alert gating (upright 0 deg lean + lean_forward=0.90)
+    upright_m = BiomechanicalMetrics(
+        trunk_forward_lean_deg=0.0,
+        trunk_lateral_lean_deg=0.0,
+        trunk_rotation_deg=0.0,
+        left_shoulder_elevation_cm=0.0,
+        right_shoulder_elevation_cm=0.0,
+        left_elbow_flexion_deg=155.0,
+        right_elbow_flexion_deg=155.0,
+        left_shoulder_elevation_angle_deg=95.0,
+        right_shoulder_elevation_angle_deg=95.0,
+    )
+    ood_pred = PredictionResult(
+        TRSPD_CLASS_NAMES,
+        np.array([0.05, 0.02, 0.03, 0.90], dtype=np.float32),
+        3,
+        "lean_forward",
+        0.90,
+        1.0,
+    )
+    coach_ood = CoachingEngine(
+        prob_ema_alpha=1.0,
+        min_alert_frames=3,
+        thresholds=ThresholdConfig(),
+        kinematic_gate_ratio=0.50,
+    )
+    for _ in range(15):
+        coach_ood.update(ood_pred, metrics=upright_m, is_calibrated=True, tracking_confident=True)
+    ood_sum = coach_ood.session_summary()
+
     return {
         "single_hand_nose_touch_resting_max_deg": float(resting_arm_max_deg),
         "behind_head_flapping": bh_results,
@@ -407,6 +439,10 @@ def evaluate_occlusion_and_swap_stress() -> dict[str, Any]:
             "false_alerts_fired": int(sum(drop_summary["alert_counts"].values())),
             "good_form_ratio_preserved": float(drop_summary["good_form_ratio"]),
             "last_state": st_drop.active_alert,
+        },
+        "ood_physics_gating": {
+            "false_alerts_fired": int(sum(ood_sum["alert_counts"].values())),
+            "vetoed_ood_frames": int(ood_sum["vetoed_ood_frames"]),
         },
     }
 
@@ -527,6 +563,7 @@ def format_robustness_markdown(report: dict[str, Any]) -> str:
     bh_r = occ["behind_head_flapping"]["rescued_0.60"]
     bh_o = occ["behind_head_flapping"]["occluded_0.20"]
     drop = occ["dropout_gating"]
+    ood = occ.get("ood_physics_gating", {})
     trspd = report.get("trspd_parity", {})
 
     lines = [
@@ -549,6 +586,7 @@ def format_robustness_markdown(report: dict[str, Any]) -> str:
         f"| Active-arm isolation (`right`) | Inactive left max angle | {occ['active_arm_isolation_inactive_max_deg']:.2f}° |",
         f"| Active-arm load filtering | Ignores inactive overload | {occ['active_arm_ignores_inactive_load']} |",
         f"| Low-confidence dropout (15 frames) | Paused / false alerts / good ratio | {drop['paused_frames']} / {drop['false_alerts_fired']} / {drop['good_form_ratio_preserved'] * 100:.0f}% |",
+        f"| OOD behind-head lean veto | False alerts / vetoed frames | {ood.get('false_alerts_fired', 0)} / {ood.get('vetoed_ood_frames', 0)} |",
     ]
     if trspd.get("available"):
         lines.extend(

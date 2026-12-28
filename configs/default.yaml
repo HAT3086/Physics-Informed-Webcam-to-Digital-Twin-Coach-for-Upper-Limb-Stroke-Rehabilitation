@@ -49,7 +49,7 @@ twin:
   overload_color_ema: 0.25
   torque_ref_nm:
     lumbar: 35.0
-    shoulder: 22.0
+    shoulder: 26.0
     elbow: 12.0
 
 train:
@@ -78,3 +78,4 @@ coach:
   active_arm: "both"
   min_tracking_visibility: 0.45
   low_conf_clear_frames: 3
+  kinematic_gate_ratio: 0.50
